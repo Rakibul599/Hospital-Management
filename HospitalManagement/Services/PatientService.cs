@@ -16,16 +16,16 @@ namespace HospitalManagement.Services
     public class PatientService : IPatientService
     {
         private const int FullNameMaxLength = 60;
-        private const int PhoneMaxLength = 20;
+        private const int PhoneMaxLength = 14;
         private const int AddressMaxLength = 150;
         private const int MinAge = 0;
         private const int MaxAge = 150;
         private const int PageSize = 10;
 
-        // Letters (any language), spaces, dot, hyphen, apostrophe
-        private static readonly Regex NameRegex = new(@"^[\p{L}\s.'\-]+$", RegexOptions.Compiled);
-        // Digits with optional leading +, allowing spaces and hyphens; 6-15 digits in total
-        private static readonly Regex PhoneRegex = new(@"^\+?[0-9\s\-]+$", RegexOptions.Compiled);
+        // English letters only, spaces, dot, hyphen, apostrophe
+        private static readonly Regex NameRegex = new(@"^[A-Za-z\s.'\-]+$", RegexOptions.Compiled);
+        // Must start with +88 followed by 11 digits (14 characters total)
+        private static readonly Regex PhoneRegex = new(@"^\+88[0-9]{11}$", RegexOptions.Compiled);
         // VARCHAR columns only store ASCII safely
         private static readonly Regex AsciiRegex = new(@"^[\x20-\x7E]*$", RegexOptions.Compiled);
 
@@ -82,7 +82,7 @@ namespace HospitalManagement.Services
             else if (fullName.Length > FullNameMaxLength)
                 Add(nameof(dto.FullName), $"Full name cannot exceed {FullNameMaxLength} characters.");
             else if (!NameRegex.IsMatch(fullName))
-                Add(nameof(dto.FullName), "Full name can contain only letters, spaces, dots, hyphens and apostrophes.");
+                Add(nameof(dto.FullName), "Full name can contain only English letters, spaces, dots, hyphens and apostrophes.");
 
             // Age
             var ageText = dto.Age?.Trim();
@@ -131,15 +131,8 @@ namespace HospitalManagement.Services
             var phone = value?.Trim();
             if (string.IsNullOrEmpty(phone)) return;
 
-            if (phone.Length > PhoneMaxLength)
-            {
-                add(field, $"{label} cannot exceed {PhoneMaxLength} characters.");
-                return;
-            }
-
-            var digitCount = phone.Count(char.IsAsciiDigit);
-            if (!PhoneRegex.IsMatch(phone) || digitCount < 6 || digitCount > 15)
-                add(field, $"{label} must be a valid phone number (e.g. 01711-000001).");
+            if (phone.Length != PhoneMaxLength || !PhoneRegex.IsMatch(phone))
+                add(field, $"{label} must be 14 characters starting with +88 (e.g. +8801711000001).");
         }
 
         // ---------------------------------------------------------------
