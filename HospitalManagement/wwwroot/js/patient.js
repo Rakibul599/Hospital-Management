@@ -6,7 +6,9 @@
 (function ($) {
     "use strict";
 
-    const API_URL = "/api/patients";
+
+    const GET_ALL_URL = "/Patient/GetAll";
+    const CREATE_URL = "/Patient/Create";
 
     const $form = $("#patientForm");
     const $btnSave = $("#btnSavePatient");
@@ -15,7 +17,7 @@
 
     // ---------- Patient list ----------
     function loadPatients(highlightId) {
-        $.ajax({ url: API_URL, method: "GET", dataType: "json" })
+        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
             .done(function (res) {
                 renderPatients(res.data || [], highlightId);
             })
@@ -104,7 +106,7 @@
         $btnSave.prop("disabled", true).text("Saving...");
 
         $.ajax({
-            url: API_URL,
+            url: CREATE_URL,
             method: "POST",
             contentType: "application/json",
             dataType: "json",

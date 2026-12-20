@@ -9,7 +9,7 @@ namespace HospitalManagement.Repositories
     {
         Task<IEnumerable<Patient>> GetAllAsync();
         Task<Patient?> GetByIdAsync(long id);
-        Task<long> InsertAsync(Patient patient);
+        Task InsertAsync(Patient patient);
     }
     public class PatientRepository : IPatientRepository
     {
@@ -54,7 +54,7 @@ namespace HospitalManagement.Repositories
             return await reader.ReadAsync() ? Map(reader) : null;
         }
 
-        public async Task<long> InsertAsync(Patient patient)
+        public async Task InsertAsync(Patient patient)
         {
             const string sql = @"
                 INSERT INTO dbo.Patient
@@ -75,8 +75,8 @@ namespace HospitalManagement.Repositories
             command.Parameters.Add("@Address", SqlDbType.VarChar, 150).Value = (object?)patient.Address ?? DBNull.Value;
             command.Parameters.Add("@EmergencyContract", SqlDbType.VarChar, 20).Value = (object?)patient.EmergencyContract ?? DBNull.Value;
 
-            var newId = await command.ExecuteScalarAsync();
-            return Convert.ToInt64(newId);
+             await command.ExecuteNonQueryAsync();
+            
         }
 
         private static Patient Map(SqlDataReader reader) => new()
@@ -92,6 +92,7 @@ namespace HospitalManagement.Repositories
             CreationTime = reader.GetDateTime(reader.GetOrdinal("CreationTime")),
             ModificationTime = reader.GetDateTime(reader.GetOrdinal("ModificationTime"))
         };
+
 
         private static int? GetNullableInt(SqlDataReader reader, string column)
         {

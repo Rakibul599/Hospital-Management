@@ -28,36 +28,26 @@ namespace HospitalManagement.Controllers
             return View();
         }
 
-        // ---------- API ----------
+       
 
-        [HttpGet("api/patients")]
+        [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var patients = await _patientService.GetAllAsync();
             return Json(ApiResponse<IEnumerable<PatientDto>>.Ok(patients));
         }
 
-        [HttpGet("api/patients/{id:long}")]
-        public async Task<IActionResult> GetById(long id)
-        {
-            var patient = await _patientService.GetByIdAsync(id);
-            return Json(ApiResponse<PatientDto>.Ok(patient));
-        }
 
-        [HttpPost("api/patients")]
+        [HttpPost]
         public async Task<IActionResult> Create([FromBody] PatientCreateDto? dto)
         {
-            if (dto is null)
-            {
-                throw new AppValidationException(new Dictionary<string, string[]>
-                {
-                    ["request"] = ["Invalid request body."]
-                });
-            }
 
-            var created = await _patientService.CreateAsync(dto);
-            return CreatedAtAction(nameof(GetById), new { id = created.Id },
-                ApiResponse<PatientDto>.Ok(created, "Patient saved successfully."));
+            await _patientService.CreateAsync(dto);
+
+            return new JsonResult(new ApiResponse<object> { Success = true, Message = "Patient saved successfully." })
+            {
+                StatusCode = StatusCodes.Status201Created
+            };
         }
     }
 }

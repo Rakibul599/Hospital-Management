@@ -11,7 +11,7 @@ namespace HospitalManagement.Services
     {
         Task<IEnumerable<PatientDto>> GetAllAsync();
         Task<PatientDto> GetByIdAsync(long id);
-        Task<PatientDto> CreateAsync(PatientCreateDto dto);
+        Task CreateAsync(PatientCreateDto dto);
     }
     public class PatientService : IPatientService
     {
@@ -53,7 +53,7 @@ namespace HospitalManagement.Services
             return ToDto(patient);
         }
 
-        public async Task<PatientDto> CreateAsync(PatientCreateDto dto)
+        public async Task CreateAsync(PatientCreateDto dto)
         {
             Validate(dto);
 
@@ -68,8 +68,8 @@ namespace HospitalManagement.Services
                 EmergencyContract = NullIfEmpty(dto.EmergencyContract)
             };
 
-            patient.Id = await _patientRepository.InsertAsync(patient);
-            return ToDto(patient);
+            await _patientRepository.InsertAsync(patient);
+          
         }
 
         // ---------------------------------------------------------------
