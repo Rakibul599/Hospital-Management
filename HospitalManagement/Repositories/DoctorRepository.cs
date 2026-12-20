@@ -1,5 +1,6 @@
 using System.Data;
 using HospitalManagement.Data;
+using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
 using Microsoft.Data.SqlClient;
 
@@ -8,11 +9,11 @@ namespace HospitalManagement.Repositories
     public interface IDoctorRepository
     {
         /// <summary>
-        /// Doctors with the given status, with GroupName = specialization (otherGroup when empty).
-        /// Ordered for the grouped dropdown: groups in the order their first doctor was
-        /// added (by Id), otherGroup last, doctors by Id inside a group.
+        /// Doctors with the given status, grouped by specialization (otherGroup when empty).
+        /// Groups in the order their first doctor was added (by Id), otherGroup last,
+        /// doctors by Id inside a group.
         /// </summary>
-        Task<IEnumerable<Doctor>> GetByStatusGroupedAsync(int status, string otherGroup);
+        Task<IEnumerable<DoctorGroupDto>> GetByStatusGroupedAsync(int status, string otherGroup);
         Task<Doctor?> GetByIdAsync(int id);
     }
 
@@ -28,23 +29,22 @@ namespace HospitalManagement.Repositories
             _connectionFactory = connectionFactory;
         }
 
-        public async Task<IEnumerable<Doctor>> GetByStatusGroupedAsync(int status, string otherGroup)
+        public async Task<IEnumerable<DoctorGroupDto>> GetByStatusGroupedAsync(int status, string otherGroup)
         {
-            var sql = $@"
+            // Only the columns the dropdown needs. SQL decides the order; LINQ only groups.
+            const string sql = @"
                 WITH D AS (
-                    SELECT  {SelectColumns},
+                    SELECT  Id, FullName, Specialization,
                             ISNULL(NULLIF(TRIM(Specialization), N''), @OtherGroup) AS GroupKey
                     FROM    dbo.Doctors
                     WHERE   Status = @Status
                 )
-                SELECT  {SelectColumns},
+                SELECT  Id, FullName, Specialization,
                         FIRST_VALUE(GroupKey) OVER (PARTITION BY GroupKey ORDER BY Id) AS GroupName
                 FROM    D
                 ORDER BY CASE WHEN GroupKey = @OtherGroup THEN 1 ELSE 0 END,
                          MIN(Id) OVER (PARTITION BY GroupKey),
                          Id;";
-
-            var doctors = new List<Doctor>();
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
@@ -52,14 +52,27 @@ namespace HospitalManagement.Repositories
             command.Parameters.Add("@OtherGroup", SqlDbType.NVarChar, 100).Value = otherGroup;
 
             await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                var doctor = Map(reader);
-                doctor.GroupName = reader.GetString(reader.GetOrdinal("GroupName"));
-                doctors.Add(doctor);
-            }
 
-            return doctors;
+            // GroupBy keeps the SQL order: groups in order of their first row, doctors in row order.
+            // The final ToList() reads every row before the reader is closed.
+            return reader.Cast<IDataRecord>()
+                         .Select(r => new
+                         {
+                             GroupName = r.GetString(3),
+                             Doctor = new DoctorDto
+                             {
+                                 Id = r.GetInt32(0),
+                                 FullName = r.GetString(1),
+                                 Specialization = r.IsDBNull(2) ? null : r.GetString(2)
+                             }
+                         })
+                         .GroupBy(x => x.GroupName, StringComparer.OrdinalIgnoreCase)
+                         .Select(g => new DoctorGroupDto
+                         {
+                             Specialization = g.Key,
+                             Doctors = g.Select(x => x.Doctor).ToList()
+                         })
+                         .ToList();
         }
 
         public async Task<Doctor?> GetByIdAsync(int id)
