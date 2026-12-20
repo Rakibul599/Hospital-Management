@@ -24,8 +24,8 @@ namespace HospitalManagement.Services
 
         // English letters only, spaces, dot, hyphen, apostrophe
         private static readonly Regex NameRegex = new(@"^[A-Za-z\s.'\-]+$", RegexOptions.Compiled);
-        // Must start with +88 followed by 11 digits (14 characters total)
-        private static readonly Regex PhoneRegex = new(@"^\+88[0-9]{11}$", RegexOptions.Compiled);
+        // Optional +88 followed by 11 digits (11 or 14 characters total)
+        private static readonly Regex PhoneRegex = new(@"^(\+88)?[0-9]{11}$", RegexOptions.Compiled);
         // VARCHAR columns only store ASCII safely
         private static readonly Regex AsciiRegex = new(@"^[\x20-\x7E]*$", RegexOptions.Compiled);
 
@@ -131,8 +131,8 @@ namespace HospitalManagement.Services
             var phone = value?.Trim();
             if (string.IsNullOrEmpty(phone)) return;
 
-            if (phone.Length != PhoneMaxLength || !PhoneRegex.IsMatch(phone))
-                add(field, $"{label} must be 14 characters starting with +88 (e.g. +8801711000001).");
+            if (!PhoneRegex.IsMatch(phone))
+                add(field, $"{label} must be 11 digits or 14 characters with +88 (e.g. 01711000001 or +8801711000001).");
         }
 
         // ---------------------------------------------------------------

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HospitalManagement.Exceptions;
 using HospitalManagement.Models;
 using HospitalManagement.Models.DTOs;
@@ -8,7 +9,7 @@ namespace HospitalManagement.Controllers
 {
     /// <summary>
     /// Patients tab: serves the page and the JSON endpoints used by patient.js.
-    /// No try/catch here: errors bubble up to GlobalExceptionHandlerMiddleware.
+    /// Validation errors are caught in Create; any other error bubbles up to GlobalExceptionHandlerMiddleware.
     /// </summary>
     public class PatientController : Controller
     {
@@ -42,8 +43,24 @@ namespace HospitalManagement.Controllers
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] PatientCreateDto? dto)
         {
-
-            await _patientService.CreateAsync(dto);
+            try
+            {
+                await _patientService.CreateAsync(dto);
+            }
+            catch (AppValidationException ex)
+            {
+                // Caught here (not in the middleware) so the Visual Studio debugger
+                // does not stop on every validation error. Keys are camelCase to
+                // match the form field ids in patient.js (e.g. "fullName").
+                return BadRequest(new ApiResponse<object>
+                {
+                    Success = false,
+                    Message = ex.Message,
+                    Errors = ex.Errors.ToDictionary(
+                        e => JsonNamingPolicy.CamelCase.ConvertName(e.Key),
+                        e => e.Value)
+                });
+            }
 
             return new JsonResult(new ApiResponse<object> { Success = true, Message = "Patient saved successfully." })
             {

@@ -16,9 +16,9 @@ namespace HospitalManagement.Repositories
     }
     public class PatientRepository : IPatientRepository
     {
-        private const string SelectColumns = @"
-            Id, FullName, Age, Gender, BloodGroup, Phone, Address,
-            EmergencyContract, CreationTime, ModificationTime";
+        //private const string SelectColumns = @"
+        //    Id, FullName, Age, Gender, BloodGroup, Phone, Address,
+        //    EmergencyContract, CreationTime, ModificationTime";
 
         private readonly IDbConnectionFactory _connectionFactory;
 
@@ -34,7 +34,7 @@ namespace HospitalManagement.Repositories
         public async Task<IEnumerable<PatientDto>> GetAllAsync()
         {
             const string sql = @"
-                SELECT Id, FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract
+                SELECT *
                 FROM   dbo.Patient
                 ORDER BY Id;";
 
@@ -93,7 +93,7 @@ namespace HospitalManagement.Repositories
 
         public async Task<Patient?> GetByIdAsync(long id)
         {
-            var sql = $"SELECT {SelectColumns} FROM dbo.Patient WHERE Id = @Id;";
+            var sql = $"SELECT * FROM dbo.Patient WHERE Id = @Id;";
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);

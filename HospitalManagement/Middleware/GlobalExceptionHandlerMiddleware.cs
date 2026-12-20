@@ -7,7 +7,7 @@ namespace HospitalManagement.Middleware
 {
     /// <summary>
     /// Catches every unhandled exception in the pipeline.
-    /// - /api/* requests get a JSON ApiResponse with the right status code.
+    /// - /api/* and AJAX/JSON requests get a JSON ApiResponse with the right status code.
     /// - Page requests are redirected to the error page.
     /// </summary>
     public class GlobalExceptionHandlerMiddleware
@@ -68,8 +68,7 @@ namespace HospitalManagement.Middleware
                 return;
             }
 
-            var isApiRequest = context.Request.Path.StartsWithSegments("/api");
-            if (!isApiRequest)
+            if (!WantsJson(context.Request))
             {
                 context.Response.Redirect("/Home/Error");
                 return;
@@ -87,6 +86,24 @@ namespace HospitalManagement.Middleware
             };
 
             await context.Response.WriteAsync(JsonSerializer.Serialize(response, JsonOptions));
+        }
+
+        /// <summary>
+        /// JSON for /api/*, jQuery AJAX calls (X-Requested-With) and requests that
+        /// send or accept JSON (e.g. POST /Patient/Create). Normal page loads get the error page.
+        /// </summary>
+        private static bool WantsJson(HttpRequest request)
+        {
+            if (request.Path.StartsWithSegments("/api"))
+                return true;
+
+            if (string.Equals(request.Headers.XRequestedWith, "XMLHttpRequest", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var accept = request.Headers.Accept.ToString();
+            var contentType = request.ContentType ?? string.Empty;
+            return accept.Contains("application/json", StringComparison.OrdinalIgnoreCase)
+                || contentType.Contains("application/json", StringComparison.OrdinalIgnoreCase);
         }
     }
 
