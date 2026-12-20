@@ -9,7 +9,7 @@ namespace HospitalManagement.Services
 {
     public interface IPatientService
     {
-        Task<IEnumerable<PatientDto>> GetAllAsync();
+        Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync();
         Task<PagedResult<PatientDto>> GetPagedAsync(int page);
         Task CreateAsync(PatientCreateDto dto);
     }
@@ -36,8 +36,8 @@ namespace HospitalManagement.Services
             _patientRepository = patientRepository;
         }
 
-        // No loop here: the repository already returns PatientDto rows
-        public Task<IEnumerable<PatientDto>> GetAllAsync() => _patientRepository.GetAllAsync();
+        // Patient Registry dropdown: Id, code, name, age only
+        public Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync() => _patientRepository.GetDropdownAsync();
 
         // Patient List: 10 per page. A page past the end is moved to the last page by the repository.
         public Task<PagedResult<PatientDto>> GetPagedAsync(int page)

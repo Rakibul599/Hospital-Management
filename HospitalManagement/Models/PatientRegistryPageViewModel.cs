@@ -7,7 +7,7 @@ namespace HospitalManagement.Models
     /// </summary>
     public class PatientRegistryPageViewModel
     {
-        public IEnumerable<PatientDto> Patients { get; set; } = [];
+        public IEnumerable<PatientDropdownDto> Patients { get; set; } = [];
         public IEnumerable<DoctorGroupDto> DoctorGroups { get; set; } = [];
     }
 }

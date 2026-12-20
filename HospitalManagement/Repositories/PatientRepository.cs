@@ -9,7 +9,7 @@ namespace HospitalManagement.Repositories
 {
     public interface IPatientRepository
     {
-        Task<IEnumerable<PatientDto>> GetAllAsync();
+        Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync();
         Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize);
         Task<Patient?> GetByIdAsync(long id);
         Task InsertAsync(Patient patient);
@@ -28,24 +28,41 @@ namespace HospitalManagement.Repositories
         }
 
         /// <summary>
-        /// Patient List rows, read straight into PatientDto with LINQ (no loop written here).
+        /// Patient Registry dropdown: only the 3 columns it shows (code is built from Id).
+        /// Patients already released (or released as deceased) are left out.
         /// Note: LINQ over the reader reads rows synchronously (reader.Read(), not ReadAsync()).
         /// </summary>
-        public async Task<IEnumerable<PatientDto>> GetAllAsync()
+        public async Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync()
         {
             const string sql = @"
-                SELECT *
-                FROM   dbo.Patient
-                ORDER BY Id;";
+                SELECT p.Id, p.FullName, p.Age
+                FROM   dbo.Patient p
+                WHERE  NOT EXISTS (
+                           SELECT 1 FROM dbo.PatientRegistry r
+                           WHERE  r.PatientId = p.Id
+                             AND  r.Status IN (@Released, @Deceased))
+                ORDER BY p.Id;";
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
+            command.Parameters.Add("@Released", SqlDbType.Int).Value = (int)RegistryStatus.Released;
+            command.Parameters.Add("@Deceased", SqlDbType.Int).Value = (int)RegistryStatus.Deceased;
             await using var reader = await command.ExecuteReaderAsync();
 
             // ToList() is required: it reads every row now, before the reader and
             // connection are closed at the end of this method.
             return reader.Cast<IDataRecord>()
-                         .Select(MapToDto)
+                         .Select(r =>
+                         {
+                             var id = r.GetInt64(0);
+                             return new PatientDropdownDto
+                             {
+                                 Id = id,
+                                 PatientCode = $"P{id:D4}",
+                                 FullName = r.GetString(1),
+                                 Age = r.GetInt32(2)
+                             };
+                         })
                          .ToList();
         }
 

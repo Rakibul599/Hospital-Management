@@ -298,6 +298,11 @@ namespace HospitalManagement.Services
             {
                 Add(nameof(dto.PatientId), "This patient is already admitted.");
             }
+            else if (await _registryRepository.PatientHasStatusAsync(dto.PatientId.Value, (int)RegistryStatus.Released)
+                  || await _registryRepository.PatientHasStatusAsync(dto.PatientId.Value, (int)RegistryStatus.Deceased))
+            {
+                Add(nameof(dto.PatientId), "This patient has already been released.");
+            }
 
             // Admit date: required, valid, not in the future
             DateTime admitDate = default;

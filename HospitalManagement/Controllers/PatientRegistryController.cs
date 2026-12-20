@@ -35,7 +35,7 @@ namespace HospitalManagement.Controllers
 
             var model = new PatientRegistryPageViewModel
             {
-                Patients = await _patientService.GetAllAsync(),
+                Patients = await _patientService.GetDropdownAsync(),
                 DoctorGroups = await _doctorService.GetActiveGroupedAsync()
             };
 
