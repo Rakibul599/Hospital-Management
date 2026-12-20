@@ -30,11 +30,12 @@ namespace HospitalManagement.Controllers
 
        
 
+        // GET /Patient/GetAll?page=1  -> 10 patients per page
         [HttpGet]
-        public async Task<IActionResult> GetAll()
+        public async Task<IActionResult> GetAll(int page = 1)
         {
-            var patients = await _patientService.GetAllAsync();
-            return Json(ApiResponse<IEnumerable<PatientDto>>.Ok(patients));
+            var result = await _patientService.GetPagedAsync(page);
+            return Json(ApiResponse<PagedResult<PatientDto>>.Ok(result));
         }
 
 

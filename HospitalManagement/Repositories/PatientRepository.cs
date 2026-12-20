@@ -1,13 +1,16 @@
 using System.Data;
 using HospitalManagement.Data;
+using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
+using HospitalManagement.Models.Enums;
 using Microsoft.Data.SqlClient;
 
 namespace HospitalManagement.Repositories
 {
     public interface IPatientRepository
     {
-        Task<IEnumerable<Patient>> GetAllAsync();
+        Task<IEnumerable<PatientDto>> GetAllAsync();
+        Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize);
         Task<Patient?> GetByIdAsync(long id);
         Task InsertAsync(Patient patient);
     }
@@ -24,22 +27,68 @@ namespace HospitalManagement.Repositories
             _connectionFactory = connectionFactory;
         }
 
-        public async Task<IEnumerable<Patient>> GetAllAsync()
+        /// <summary>
+        /// Patient List rows, read straight into PatientDto with LINQ (no loop written here).
+        /// Note: LINQ over the reader reads rows synchronously (reader.Read(), not ReadAsync()).
+        /// </summary>
+        public async Task<IEnumerable<PatientDto>> GetAllAsync()
         {
-            var sql = $"SELECT {SelectColumns} FROM dbo.Patient ORDER BY Id;";
-
-            var patients = new List<Patient>();
+            const string sql = @"
+                SELECT Id, FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract
+                FROM   dbo.Patient
+                ORDER BY Id;";
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
             await using var reader = await command.ExecuteReaderAsync();
 
-            while (await reader.ReadAsync())
-            {
-                patients.Add(Map(reader));
-            }
+            // ToList() is required: it reads every row now, before the reader and
+            // connection are closed at the end of this method.
+            return reader.Cast<IDataRecord>()
+                         .Select(MapToDto)
+                         .ToList();
+        }
 
-            return patients;
+        /// <summary>
+        /// One page of the Patient List (OFFSET/FETCH). A page past the end is
+        /// moved back to the last page in SQL, so "load last page" works too.
+        /// Result set 1: TotalCount + the page actually used. Result set 2: the rows.
+        /// </summary>
+        public async Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize)
+        {
+            const string sql = @"
+                DECLARE @Total INT = (SELECT COUNT(*) FROM dbo.Patient);
+                DECLARE @LastPage INT = CASE WHEN @Total = 0 THEN 1
+                                             ELSE (@Total + @PageSize - 1) / @PageSize END;
+                IF @Page > @LastPage SET @Page = @LastPage;
+
+                SELECT @Total AS TotalCount, @Page AS Page;
+
+                SELECT Id, FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract
+                FROM   dbo.Patient
+                ORDER BY Id
+                OFFSET (@Page - 1) * @PageSize ROWS
+                FETCH NEXT @PageSize ROWS ONLY;";
+
+            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
+            await using var command = new SqlCommand(sql, connection);
+            command.Parameters.Add("@Page", SqlDbType.Int).Value = page;
+            command.Parameters.Add("@PageSize", SqlDbType.Int).Value = pageSize;
+
+            await using var reader = await command.ExecuteReaderAsync();
+
+            await reader.ReadAsync();
+            var result = new PagedResult<PatientDto>
+            {
+                TotalCount = reader.GetInt32(0),
+                Page = reader.GetInt32(1),
+                PageSize = pageSize
+            };
+
+            await reader.NextResultAsync();
+            result.Items = reader.Cast<IDataRecord>().Select(MapToDto).ToList();
+
+            return result;
         }
 
         public async Task<Patient?> GetByIdAsync(long id)
@@ -93,14 +142,36 @@ namespace HospitalManagement.Repositories
             ModificationTime = reader.GetDateTime(reader.GetOrdinal("ModificationTime"))
         };
 
+        // Row → PatientDto (display values: P0001, "Male", "B+")
+        private static PatientDto MapToDto(IDataRecord reader)
+        {
+            var id = reader.GetInt64(reader.GetOrdinal("Id"));
+            var gender = reader.GetInt32(reader.GetOrdinal("Gender"));
+            var bloodGroup = GetNullableInt(reader, "BloodGroup");
 
-        private static int? GetNullableInt(SqlDataReader reader, string column)
+            return new PatientDto
+            {
+                Id = id,
+                PatientCode = $"P{id:D4}",
+                FullName = reader.GetString(reader.GetOrdinal("FullName")),
+                Age = reader.GetInt32(reader.GetOrdinal("Age")),
+                Gender = Enum.IsDefined(typeof(Gender), gender) ? ((Gender)gender).ToString() : string.Empty,
+                BloodGroup = bloodGroup is int bg && Enum.IsDefined(typeof(BloodGroup), bg)
+                    ? ((BloodGroup)bg).ToDisplay()
+                    : null,
+                Phone = GetNullableString(reader, "Phone"),
+                Address = GetNullableString(reader, "Address"),
+                EmergencyContract = GetNullableString(reader, "EmergencyContract")
+            };
+        }
+
+        private static int? GetNullableInt(IDataRecord reader, string column)
         {
             var ordinal = reader.GetOrdinal(column);
             return reader.IsDBNull(ordinal) ? null : reader.GetInt32(ordinal);
         }
 
-        private static string? GetNullableString(SqlDataReader reader, string column)
+        private static string? GetNullableString(IDataRecord reader, string column)
         {
             var ordinal = reader.GetOrdinal(column);
             return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);

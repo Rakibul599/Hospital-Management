@@ -14,20 +14,59 @@
     const $btnSave = $("#btnSavePatient");
     const $alert = $("#formAlert");
     const $tableBody = $("#patientTableBody");
+    const $pager = $("#patientPager");
+
+    // A page past the end is moved to the last page by the server
+    const LAST_PAGE = 2147483647;
+    let currentPage = 1;
 
     // ---------- Patient list ----------
-    function loadPatients(highlightId) {
-        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
+    function loadPatients(page, highlightLastRow) {
+        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json", data: { page: page || 1 } })
             .done(function (res) {
-                renderPatients(res.data || [], highlightId);
+                const data = res.data || { items: [], page: 1, pageSize: 10, totalCount: 0, totalPages: 1 };
+                currentPage = data.page;
+                const items = data.items || [];
+                const highlightId = highlightLastRow && items.length ? items[items.length - 1].id : null;
+                renderPatients(items, highlightId);
+                renderPager(data);
             })
             .fail(function (xhr) {
                 const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load patients.";
                 $tableBody.html(
                     `<tr><td colspan="8" class="text-center text-danger py-4">${hm.escapeHtml(msg)}</td></tr>`
                 );
+                $pager.empty();
             });
     }
+
+    // "Showing 11–20 of 35"  « Prev 1 2 3 Next »
+    function renderPager(data) {
+        if (data.totalCount === 0) {
+            $pager.empty();
+            return;
+        }
+
+        const from = (data.page - 1) * data.pageSize + 1;
+        const to = from + data.items.length - 1;
+        const btn = (label, page, disabled, active) =>
+            `<button type="button" class="hm-page-btn${active ? " active" : ""}" data-page="${page}"${disabled ? " disabled" : ""}>${label}</button>`;
+
+        let buttons = btn("&laquo; Prev", data.page - 1, data.page === 1, false);
+        for (let i = 1; i <= data.totalPages; i++) {
+            buttons += btn(i, i, false, i === data.page);
+        }
+        buttons += btn("Next &raquo;", data.page + 1, data.page === data.totalPages, false);
+
+        $pager.html(
+            `<span class="hm-pager-info">Showing ${from}&ndash;${to} of ${data.totalCount}</span>
+             <div class="hm-pager-buttons">${buttons}</div>`
+        );
+    }
+
+    $pager.on("click", ".hm-page-btn:not([disabled]):not(.active)", function () {
+        loadPatients(parseInt($(this).data("page"), 10));
+    });
 
     function renderPatients(patients, highlightId) {
         if (patients.length === 0) {
@@ -115,7 +154,8 @@
             .done(function (res) {
                 $form[0].reset();
                 showAlert(res.message || "Patient saved successfully.", "success");
-                loadPatients(res.data && res.data.id);
+                // New patient is the last row (ORDER BY Id), so jump to the last page
+                loadPatients(LAST_PAGE, true);
                 $("#fullName").trigger("focus");
             })
             .fail(function (xhr) {
@@ -137,5 +177,5 @@
         $form.find(`[data-error-for="${this.id}"]`).text("");
     });
 
-    loadPatients();
+    loadPatients(1);
 })(jQuery);

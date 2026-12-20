@@ -320,3 +320,34 @@ body {
 .hm-bill-table tr.hm-bill-total td { border-top: 2px solid var(--hm-border); }
 
 a.hm-btn-details { text-decoration: none; }
+
+/* ---------- Pager (Patient List) ---------- */
+.hm-pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .85rem;
+}
+.hm-pager:empty { display: none; }
+.hm-pager-info { color: var(--hm-muted); font-size: .875rem; }
+.hm-pager-buttons { display: flex; flex-wrap: wrap; gap: .25rem; }
+.hm-page-btn {
+  min-width: 2.1rem;
+  padding: .3rem .65rem;
+  font-size: .875rem;
+  color: var(--hm-primary);
+  background: #fff;
+  border: 1px solid var(--hm-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.hm-page-btn:hover:not([disabled]):not(.active) { background: var(--hm-table-head); }
+.hm-page-btn.active {
+  color: #fff;
+  background: var(--hm-primary);
+  border-color: var(--hm-primary);
+  cursor: default;
+}
+.hm-page-btn[disabled] { color: var(--hm-muted); opacity: .55; cursor: not-allowed; }

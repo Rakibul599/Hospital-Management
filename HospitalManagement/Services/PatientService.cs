@@ -10,7 +10,7 @@ namespace HospitalManagement.Services
     public interface IPatientService
     {
         Task<IEnumerable<PatientDto>> GetAllAsync();
-        Task<PatientDto> GetByIdAsync(long id);
+        Task<PagedResult<PatientDto>> GetPagedAsync(int page);
         Task CreateAsync(PatientCreateDto dto);
     }
     public class PatientService : IPatientService
@@ -20,6 +20,7 @@ namespace HospitalManagement.Services
         private const int AddressMaxLength = 150;
         private const int MinAge = 0;
         private const int MaxAge = 150;
+        private const int PageSize = 10;
 
         // Letters (any language), spaces, dot, hyphen, apostrophe
         private static readonly Regex NameRegex = new(@"^[\p{L}\s.'\-]+$", RegexOptions.Compiled);
@@ -35,23 +36,12 @@ namespace HospitalManagement.Services
             _patientRepository = patientRepository;
         }
 
-        public async Task<IEnumerable<PatientDto>> GetAllAsync()
-        {
-            var patients = await _patientRepository.GetAllAsync();
-            var result = new List<PatientDto>();
-            foreach (var item in patients)
-            {
-                result.Add(ToDto(item));
-            }
-            return result;
-        }
+        // No loop here: the repository already returns PatientDto rows
+        public Task<IEnumerable<PatientDto>> GetAllAsync() => _patientRepository.GetAllAsync();
 
-        public async Task<PatientDto> GetByIdAsync(long id)
-        {
-            var patient = await _patientRepository.GetByIdAsync(id)
-                ?? throw new NotFoundException($"Patient with id {id} was not found.");
-            return ToDto(patient);
-        }
+        // Patient List: 10 per page. A page past the end is moved to the last page by the repository.
+        public Task<PagedResult<PatientDto>> GetPagedAsync(int page)
+            => _patientRepository.GetPagedAsync(page < 1 ? 1 : page, PageSize);
 
         public async Task CreateAsync(PatientCreateDto dto)
         {
@@ -157,20 +147,5 @@ namespace HospitalManagement.Services
         // ---------------------------------------------------------------
         private static string? NullIfEmpty(string? value) =>
             string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-        private static PatientDto ToDto(Patient p) => new()
-        {
-            Id = p.Id,
-            PatientCode = $"P{p.Id:D4}",
-            FullName = p.FullName,
-            Age = p.Age,
-            Gender = Enum.IsDefined(typeof(Gender), p.Gender) ? ((Gender)p.Gender).ToString() : string.Empty,
-            BloodGroup = p.BloodGroup is int bg && Enum.IsDefined(typeof(BloodGroup), bg)
-                ? ((BloodGroup)bg).ToDisplay()
-                : null,
-            Phone = p.Phone,
-            Address = p.Address,
-            EmergencyContract = p.EmergencyContract
-        };
     }
 }
