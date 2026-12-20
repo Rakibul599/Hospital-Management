@@ -10,7 +10,7 @@ namespace HospitalManagement.Services
     public interface IMedicalTestService
     {
         Task<IEnumerable<MedicalTestDto>> GetAllAsync();
-        Task<MedicalTestDto> CreateAsync(MedicalTestCreateDto dto);
+        Task CreateAsync(MedicalTestCreateDto dto);
     }
 
     public class MedicalTestService : IMedicalTestService
@@ -35,15 +35,11 @@ namespace HospitalManagement.Services
         // No loop here: the repository already returns MedicalTestDto rows
         public Task<IEnumerable<MedicalTestDto>> GetAllAsync() => _medicalTestRepository.GetAllAsync();
 
-        public async Task<MedicalTestDto> CreateAsync(MedicalTestCreateDto dto)
+        public async Task CreateAsync(MedicalTestCreateDto dto)
         {
             var test = await ValidateAsync(dto);
 
-            var newId = await _medicalTestRepository.InsertAsync(test);
-
-            // Read the saved row back (with patient and test names) for the response
-            return await _medicalTestRepository.GetByIdAsync(newId)
-                ?? throw new NotFoundException($"Medical test with id {newId} was not found.");
+            await _medicalTestRepository.InsertAsync(test);
         }
 
         // ---------------------------------------------------------------

@@ -35,7 +35,7 @@ namespace HospitalManagement.Services
                 _ => null
             };
 
-            // No loop here: the repository already returns the rows, summary and grand total
+            //the repository already returns the rows, summary and grand total
             return await _reportRepository.GetReportAsync(
                 fromDate, toDate, status, hasDue, DateTime.Now,
                 (int)RegistryStatus.Admitted, (int)RegistryStatus.Deceased);

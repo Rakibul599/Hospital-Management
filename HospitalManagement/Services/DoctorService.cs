@@ -26,5 +26,6 @@ namespace HospitalManagement.Services
         /// </summary>
         public Task<IEnumerable<DoctorGroupDto>> GetActiveGroupedAsync()
             => _doctorRepository.GetByStatusGroupedAsync((int)DoctorStatus.Active, OtherGroup);
+
     }
 }

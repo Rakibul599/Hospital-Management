@@ -47,7 +47,7 @@ namespace HospitalManagement.Controllers
             return Json(ApiResponse<PatientReportDto>.Ok(report));
         }
 
-        // GET /PatientReport/GetDetail/5  (full report of one registry)
+        //GET /PatientReport/GetDetail/5  (full report of one registry)
         [HttpGet]
         public async Task<IActionResult> GetDetail(long id)
         {

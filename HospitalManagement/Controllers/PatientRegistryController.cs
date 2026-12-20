@@ -57,8 +57,8 @@ namespace HospitalManagement.Controllers
         {
 
 
-            var created = await _registryService.CreateAsync(dto);
-            return new JsonResult(ApiResponse<PatientRegistryDto>.Ok(created, "Registry saved successfully."))
+            await _registryService.CreateAsync(dto);
+            return new JsonResult(new ApiResponse<object> { Success = true, Message = "Registry saved successfully." })
             {
                 StatusCode = StatusCodes.Status201Created
             };

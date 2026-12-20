@@ -128,7 +128,7 @@ namespace HospitalManagement.Repositories
                 VALUES
                     (@FullName, @Age, @Gender, @BloodGroup, @Phone, @Address, @EmergencyContract, GETDATE(), GETDATE());
 
-                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
+                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);

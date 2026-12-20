@@ -12,7 +12,7 @@ namespace HospitalManagement.Services
     {
         Task<IEnumerable<PatientRegistryDto>> GetAllAsync();
         Task<IEnumerable<RegistryDropdownDto>> GetAdmittedDropdownAsync();
-        Task<PatientRegistryDto> CreateAsync(PatientRegistryCreateDto dto);
+        Task CreateAsync(PatientRegistryCreateDto dto);
         Task<ReleaseBillDto> GetReleaseBillAsync(long id, string? releaseDate);
         Task<PatientRegistryDto> ReleaseAsync(long id, PatientRegistryReleaseDto dto);
     }
@@ -61,12 +61,11 @@ namespace HospitalManagement.Services
             return ToDto(registry);
         }
 
-        public async Task<PatientRegistryDto> CreateAsync(PatientRegistryCreateDto dto)
+        public async Task CreateAsync(PatientRegistryCreateDto dto)
         {
             var registry = await ValidateAsync(dto);
 
-            var newId = await _registryRepository.InsertAsync(registry);
-            return await GetByIdAsync(newId);
+            await _registryRepository.InsertAsync(registry);
         }
 
         // ---------------------------------------------------------------

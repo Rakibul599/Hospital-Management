@@ -58,8 +58,8 @@ namespace HospitalManagement.Controllers
             if (dto is null)
                 return BadRequest(new ApiResponse<object> { Success = false, Message = "Invalid request body." });
 
-            var created = await _medicalTestService.CreateAsync(dto);
-            return new JsonResult(ApiResponse<MedicalTestDto>.Ok(created, "Test saved successfully."))
+            await _medicalTestService.CreateAsync(dto);
+            return new JsonResult(new ApiResponse<object> { Success = true, Message = "Test saved successfully." })
             {
                 StatusCode = StatusCodes.Status201Created
             };
