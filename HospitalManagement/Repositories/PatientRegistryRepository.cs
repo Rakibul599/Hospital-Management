@@ -44,41 +44,29 @@ namespace HospitalManagement.Repositories
             _connectionFactory = connectionFactory;
         }
 
+        // Rows are read with LINQ (no loop written here). ToList() reads every row
+        // before the reader/connection are closed. LINQ reads rows synchronously.
         public async Task<IEnumerable<PatientRegistry>> GetAllAsync()
         {
             var sql = SelectWithJoins + " ORDER BY r.Id;";
-
-            var list = new List<PatientRegistry>();
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
             await using var reader = await command.ExecuteReaderAsync();
 
-            while (await reader.ReadAsync())
-            {
-                list.Add(Map(reader));
-            }
-
-            return list;
+            return reader.Cast<IDataRecord>().Select(Map).ToList();
         }
 
         public async Task<IEnumerable<PatientRegistry>> GetByStatusAsync(int status)
         {
             var sql = SelectWithJoins + " WHERE r.Status = @Status ORDER BY r.Id;";
 
-            var list = new List<PatientRegistry>();
-
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
             command.Parameters.Add("@Status", SqlDbType.Int).Value = status;
 
             await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                list.Add(Map(reader));
-            }
-
-            return list;
+            return reader.Cast<IDataRecord>().Select(Map).ToList();
         }
 
         public async Task<PatientRegistry?> GetByIdAsync(long id)
@@ -193,7 +181,7 @@ namespace HospitalManagement.Repositories
             p.Value = value;
         }
 
-        private static PatientRegistry Map(SqlDataReader reader)
+        private static PatientRegistry Map(IDataRecord reader)
         {
             var releaseOrdinal = reader.GetOrdinal("ReleaseDate");
             var specOrdinal = reader.GetOrdinal("DoctorSpecialization");

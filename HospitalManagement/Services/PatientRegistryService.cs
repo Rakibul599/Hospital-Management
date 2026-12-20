@@ -45,27 +45,12 @@ namespace HospitalManagement.Services
             _doctorRepository = doctorRepository;
         }
 
+        // ToDto adds the bill (days / total / due), so the entity → DTO step stays here
         public async Task<IEnumerable<PatientRegistryDto>> GetAllAsync()
-        {
-            var list = await _registryRepository.GetAllAsync();
-            var result = new List<PatientRegistryDto>();
-            foreach (var item in list)
-            {
-                result.Add(ToDto(item));
-            }
-            return result;
-        }
+            => (await _registryRepository.GetAllAsync()).Select(ToDto).ToList();
 
         public async Task<IEnumerable<PatientRegistryDto>> GetAdmittedAsync()
-        {
-            var list = await _registryRepository.GetByStatusAsync((int)RegistryStatus.Admitted);
-            var result = new List<PatientRegistryDto>();
-            foreach (var item in list)
-            {
-                result.Add(ToDto(item));
-            }
-            return result;
-        }
+            => (await _registryRepository.GetByStatusAsync((int)RegistryStatus.Admitted)).Select(ToDto).ToList();
 
         // Reads a saved registry back (with patient/doctor names) after Create / Release
         private async Task<PatientRegistryDto> GetByIdAsync(long id)
