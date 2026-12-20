@@ -6,7 +6,10 @@
 (function ($) {
     "use strict";
 
-    const API_URL = "/api/patient-registry";
+    const GET_ALL_URL = "/PatientRegistry/GetAll";
+    const CREATE_URL = "/PatientRegistry/Create";
+    const RELEASE_BILL_URL = "/PatientRegistry/GetReleaseBill";
+    const RELEASE_URL = "/PatientRegistry/Release";
     const COLSPAN = 14;
     const STATUS_ADMITTED = 10;
 
@@ -26,7 +29,7 @@
 
     // ---------- Registry list ----------
     function loadRegistry(highlightId) {
-        $.ajax({ url: API_URL, method: "GET", dataType: "json" })
+        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
             .done(function (res) {
                 renderRegistry(res.data || [], highlightId);
             })
@@ -139,7 +142,7 @@
         $btnSave.prop("disabled", true).text("Saving...");
 
         $.ajax({
-            url: API_URL,
+            url: CREATE_URL,
             method: "POST",
             contentType: "application/json",
             dataType: "json",
@@ -224,7 +227,7 @@
         $releaseForm.find('[data-error-for="releaseDate"]').text("");
 
         $.ajax({
-            url: `${API_URL}/${releaseId}/release-bill`,
+            url: `${RELEASE_BILL_URL}/${releaseId}`,
             method: "GET",
             dataType: "json",
             data: { releaseDate: $releaseDate.val() }
@@ -311,7 +314,7 @@
         $btnRelease.prop("disabled", true).text("Releasing...");
 
         $.ajax({
-            url: `${API_URL}/${releaseId}/release`,
+            url: `${RELEASE_URL}/${releaseId}`,
             method: "POST",
             contentType: "application/json",
             dataType: "json",

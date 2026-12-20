@@ -1,4 +1,3 @@
-using HospitalManagement.Exceptions;
 using HospitalManagement.Models;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Services;
@@ -42,59 +41,47 @@ namespace HospitalManagement.Controllers
             return View(model);
         }
 
-        // ---------- API ----------
+        // ---------- JSON endpoints (default route: /PatientRegistry/{action}/{id?}) ----------
 
-        [HttpGet("api/patient-registry")]
+        // GET /PatientRegistry/GetAll
+        [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var list = await _registryService.GetAllAsync();
             return Json(ApiResponse<IEnumerable<PatientRegistryDto>>.Ok(list));
         }
 
-        [HttpGet("api/patient-registry/{id:long}")]
-        public async Task<IActionResult> GetById(long id)
-        {
-            var registry = await _registryService.GetByIdAsync(id);
-            return Json(ApiResponse<PatientRegistryDto>.Ok(registry));
-        }
-
-        [HttpPost("api/patient-registry")]
+        // POST /PatientRegistry/Create
+        [HttpPost]
         public async Task<IActionResult> Create([FromBody] PatientRegistryCreateDto? dto)
         {
-            if (dto is null)
-            {
-                throw new AppValidationException(new Dictionary<string, string[]>
-                {
-                    ["request"] = ["Invalid request body."]
-                });
-            }
+
 
             var created = await _registryService.CreateAsync(dto);
-            return CreatedAtAction(nameof(GetById), new { id = created.Id },
-                ApiResponse<PatientRegistryDto>.Ok(created, "Registry saved successfully."));
+            return new JsonResult(ApiResponse<PatientRegistryDto>.Ok(created, "Registry saved successfully."))
+            {
+                StatusCode = StatusCodes.Status201Created
+            };
         }
 
-        // GET api/patient-registry/5/release-bill?releaseDate=2026-12-17T17:03
-        [HttpGet("api/patient-registry/{id:long}/release-bill")]
+        // GET /PatientRegistry/GetReleaseBill/5?releaseDate=2026-12-17T17:03
+        [HttpGet]
         public async Task<IActionResult> GetReleaseBill(long id, [FromQuery] string? releaseDate)
         {
             var bill = await _registryService.GetReleaseBillAsync(id, releaseDate);
             return Json(ApiResponse<ReleaseBillDto>.Ok(bill));
         }
 
-        [HttpPost("api/patient-registry/{id:long}/release")]
+        // POST /PatientRegistry/Release/5
+        [HttpPost]
         public async Task<IActionResult> Release(long id, [FromBody] PatientRegistryReleaseDto? dto)
         {
-            if (dto is null)
-            {
-                throw new AppValidationException(new Dictionary<string, string[]>
-                {
-                    ["request"] = ["Invalid request body."]
-                });
-            }
+
 
             var released = await _registryService.ReleaseAsync(id, dto);
             return Json(ApiResponse<PatientRegistryDto>.Ok(released, "Patient released successfully."));
         }
+
+
     }
 }

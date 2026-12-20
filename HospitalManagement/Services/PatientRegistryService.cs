@@ -12,7 +12,6 @@ namespace HospitalManagement.Services
     {
         Task<IEnumerable<PatientRegistryDto>> GetAllAsync();
         Task<IEnumerable<PatientRegistryDto>> GetAdmittedAsync();
-        Task<PatientRegistryDto> GetByIdAsync(long id);
         Task<PatientRegistryDto> CreateAsync(PatientRegistryCreateDto dto);
         Task<ReleaseBillDto> GetReleaseBillAsync(long id, string? releaseDate);
         Task<PatientRegistryDto> ReleaseAsync(long id, PatientRegistryReleaseDto dto);
@@ -68,7 +67,8 @@ namespace HospitalManagement.Services
             return result;
         }
 
-        public async Task<PatientRegistryDto> GetByIdAsync(long id)
+        // Reads a saved registry back (with patient/doctor names) after Create / Release
+        private async Task<PatientRegistryDto> GetByIdAsync(long id)
         {
             var registry = await _registryRepository.GetByIdAsync(id)
                 ?? throw new NotFoundException($"Patient registry with id {id} was not found.");
