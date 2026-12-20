@@ -1,4 +1,3 @@
-using HospitalManagement.Exceptions;
 using HospitalManagement.Models;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Services;
@@ -35,43 +34,35 @@ namespace HospitalManagement.Controllers
 
             var model = new MedicalTestPageViewModel
             {
-                AdmittedRegistries = await _registryService.GetAdmittedAsync(),
+                AdmittedRegistries = await _registryService.GetAdmittedDropdownAsync(),
                 TestGroups = await _testCatalogService.GetActiveGroupedAsync()
             };
 
             return View(model);
         }
 
-        // ---------- API ----------
+        // ---------- JSON endpoints (default route: /MedicalTest/{action}) ----------
 
-        [HttpGet("api/medical-tests")]
+        // GET /MedicalTest/GetAll
+        [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var tests = await _medicalTestService.GetAllAsync();
             return Json(ApiResponse<IEnumerable<MedicalTestDto>>.Ok(tests));
         }
 
-        [HttpGet("api/medical-tests/{id:long}")]
-        public async Task<IActionResult> GetById(long id)
-        {
-            var test = await _medicalTestService.GetByIdAsync(id);
-            return Json(ApiResponse<MedicalTestDto>.Ok(test));
-        }
-
-        [HttpPost("api/medical-tests")]
+        // POST /MedicalTest/Create
+        [HttpPost]
         public async Task<IActionResult> Create([FromBody] MedicalTestCreateDto? dto)
         {
             if (dto is null)
-            {
-                throw new AppValidationException(new Dictionary<string, string[]>
-                {
-                    ["request"] = ["Invalid request body."]
-                });
-            }
+                return BadRequest(new ApiResponse<object> { Success = false, Message = "Invalid request body." });
 
             var created = await _medicalTestService.CreateAsync(dto);
-            return CreatedAtAction(nameof(GetById), new { id = created.Id },
-                ApiResponse<MedicalTestDto>.Ok(created, "Test saved successfully."));
+            return new JsonResult(ApiResponse<MedicalTestDto>.Ok(created, "Test saved successfully."))
+            {
+                StatusCode = StatusCodes.Status201Created
+            };
         }
     }
 }

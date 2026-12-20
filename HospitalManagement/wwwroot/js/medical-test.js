@@ -6,7 +6,8 @@
 (function ($) {
     "use strict";
 
-    const API_URL = "/api/medical-tests";
+    const GET_ALL_URL = "/MedicalTest/GetAll";
+    const CREATE_URL = "/MedicalTest/Create";
     const COLSPAN = 7;
 
     const $form = $("#medicalTestForm");
@@ -18,7 +19,7 @@
 
     // ---------- Test records list ----------
     function loadTests(highlightId) {
-        $.ajax({ url: API_URL, method: "GET", dataType: "json" })
+        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
             .done(function (res) {
                 renderTests(res.data || [], highlightId);
             })
@@ -110,7 +111,7 @@
         $btnSave.prop("disabled", true).text("Saving...");
 
         $.ajax({
-            url: API_URL,
+            url: CREATE_URL,
             method: "POST",
             contentType: "application/json",
             dataType: "json",

@@ -7,7 +7,7 @@ namespace HospitalManagement.Models
     /// </summary>
     public class MedicalTestPageViewModel
     {
-        public IEnumerable<PatientRegistryDto> AdmittedRegistries { get; set; } = [];
+        public IEnumerable<RegistryDropdownDto> AdmittedRegistries { get; set; } = [];
         public IEnumerable<TestCategoryGroupDto> TestGroups { get; set; } = [];
     }
 }

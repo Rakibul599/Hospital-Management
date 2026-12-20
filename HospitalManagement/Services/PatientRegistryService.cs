@@ -11,7 +11,7 @@ namespace HospitalManagement.Services
     public interface IPatientRegistryService
     {
         Task<IEnumerable<PatientRegistryDto>> GetAllAsync();
-        Task<IEnumerable<PatientRegistryDto>> GetAdmittedAsync();
+        Task<IEnumerable<RegistryDropdownDto>> GetAdmittedDropdownAsync();
         Task<PatientRegistryDto> CreateAsync(PatientRegistryCreateDto dto);
         Task<ReleaseBillDto> GetReleaseBillAsync(long id, string? releaseDate);
         Task<PatientRegistryDto> ReleaseAsync(long id, PatientRegistryReleaseDto dto);
@@ -49,8 +49,9 @@ namespace HospitalManagement.Services
         public async Task<IEnumerable<PatientRegistryDto>> GetAllAsync()
             => (await _registryRepository.GetAllAsync()).Select(ToDto).ToList();
 
-        public async Task<IEnumerable<PatientRegistryDto>> GetAdmittedAsync()
-            => (await _registryRepository.GetByStatusAsync((int)RegistryStatus.Admitted)).Select(ToDto).ToList();
+        // Medical Tests registry dropdown: admitted registries, 4 columns only
+        public Task<IEnumerable<RegistryDropdownDto>> GetAdmittedDropdownAsync()
+            => _registryRepository.GetDropdownByStatusAsync((int)RegistryStatus.Admitted);
 
         // Reads a saved registry back (with patient/doctor names) after Create / Release
         private async Task<PatientRegistryDto> GetByIdAsync(long id)

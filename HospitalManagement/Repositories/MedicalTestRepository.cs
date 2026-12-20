@@ -1,14 +1,16 @@
 using System.Data;
 using HospitalManagement.Data;
+using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
+using HospitalManagement.Services;
 using Microsoft.Data.SqlClient;
 
 namespace HospitalManagement.Repositories
 {
     public interface IMedicalTestRepository
     {
-        Task<IEnumerable<MedicalTest>> GetAllAsync();
-        Task<MedicalTest?> GetByIdAsync(long id);
+        Task<IEnumerable<MedicalTestDto>> GetAllAsync();
+        Task<MedicalTestDto?> GetByIdAsync(long id);
         Task<long> InsertAsync(MedicalTest test);
     }
 
@@ -17,10 +19,9 @@ namespace HospitalManagement.Repositories
     /// </summary>
     public class MedicalTestRepository : IMedicalTestRepository
     {
-        // Test columns + patient name and test name via JOIN
+        // Only the columns the Medical Test Records table shows + patient and test names via JOIN
         private const string SelectWithJoins = @"
             SELECT  m.Id, m.RegistryId, m.TestId, m.TestDate, m.TestAmount, m.ResultRemarks,
-                    m.CreationTime, m.ModificationTime,
                     p.FullName AS PatientName,
                     c.TestName AS TestName
             FROM    dbo.MedicalTests m
@@ -35,25 +36,20 @@ namespace HospitalManagement.Repositories
             _connectionFactory = connectionFactory;
         }
 
-        public async Task<IEnumerable<MedicalTest>> GetAllAsync()
+        // Rows are read with LINQ (no loop written here). ToList() reads every row
+        // before the reader/connection are closed. LINQ reads rows synchronously.
+        public async Task<IEnumerable<MedicalTestDto>> GetAllAsync()
         {
             var sql = SelectWithJoins + " ORDER BY m.Id;";
-
-            var list = new List<MedicalTest>();
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
             await using var reader = await command.ExecuteReaderAsync();
 
-            while (await reader.ReadAsync())
-            {
-                list.Add(Map(reader));
-            }
-
-            return list;
+            return reader.Cast<IDataRecord>().Select(MapToDto).ToList();
         }
 
-        public async Task<MedicalTest?> GetByIdAsync(long id)
+        public async Task<MedicalTestDto?> GetByIdAsync(long id)
         {
             var sql = SelectWithJoins + " WHERE m.Id = @Id;";
 
@@ -62,7 +58,7 @@ namespace HospitalManagement.Repositories
             command.Parameters.Add("@Id", SqlDbType.BigInt).Value = id;
 
             await using var reader = await command.ExecuteReaderAsync();
-            return await reader.ReadAsync() ? Map(reader) : null;
+            return await reader.ReadAsync() ? MapToDto(reader) : null;
         }
 
         public async Task<long> InsertAsync(MedicalTest test)
@@ -94,23 +90,25 @@ namespace HospitalManagement.Repositories
             return Convert.ToInt64(newId);
         }
 
-        private static MedicalTest Map(SqlDataReader reader)
+        // Row → MedicalTestDto (display values: T0001, H0001, "20 Dec 2026")
+        private static MedicalTestDto MapToDto(IDataRecord reader)
         {
+            var id = reader.GetInt64(reader.GetOrdinal("Id"));
+            var registryId = reader.GetInt64(reader.GetOrdinal("RegistryId"));
             var remarksOrdinal = reader.GetOrdinal("ResultRemarks");
-            var modOrdinal = reader.GetOrdinal("ModificationTime");
 
-            return new MedicalTest
+            return new MedicalTestDto
             {
-                Id = reader.GetInt64(reader.GetOrdinal("Id")),
-                RegistryId = reader.GetInt64(reader.GetOrdinal("RegistryId")),
-                TestId = reader.GetInt32(reader.GetOrdinal("TestId")),
-                TestDate = reader.GetDateTime(reader.GetOrdinal("TestDate")),
-                TestAmount = reader.GetDecimal(reader.GetOrdinal("TestAmount")),
-                ResultRemarks = reader.IsDBNull(remarksOrdinal) ? null : reader.GetString(remarksOrdinal),
-                CreationTime = reader.GetDateTime(reader.GetOrdinal("CreationTime")),
-                ModificationTime = reader.IsDBNull(modOrdinal) ? null : reader.GetDateTime(modOrdinal),
+                Id = id,
+                TestCode = $"T{id:D4}",
+                RegistryId = registryId,
+                RegistryCode = $"H{registryId:D4}",
                 PatientName = reader.GetString(reader.GetOrdinal("PatientName")),
-                TestName = reader.GetString(reader.GetOrdinal("TestName"))
+                TestId = reader.GetInt32(reader.GetOrdinal("TestId")),
+                TestName = reader.GetString(reader.GetOrdinal("TestName")),
+                TestDate = DateDisplay.Format(reader.GetDateTime(reader.GetOrdinal("TestDate")).Date),
+                TestAmount = reader.GetDecimal(reader.GetOrdinal("TestAmount")),
+                ResultRemarks = reader.IsDBNull(remarksOrdinal) ? null : reader.GetString(remarksOrdinal)
             };
         }
     }

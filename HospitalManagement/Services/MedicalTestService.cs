@@ -10,7 +10,6 @@ namespace HospitalManagement.Services
     public interface IMedicalTestService
     {
         Task<IEnumerable<MedicalTestDto>> GetAllAsync();
-        Task<MedicalTestDto> GetByIdAsync(long id);
         Task<MedicalTestDto> CreateAsync(MedicalTestCreateDto dto);
     }
 
@@ -33,30 +32,18 @@ namespace HospitalManagement.Services
             _testCatalogRepository = testCatalogRepository;
         }
 
-        public async Task<IEnumerable<MedicalTestDto>> GetAllAsync()
-        {
-            var tests = await _medicalTestRepository.GetAllAsync();
-            var result = new List<MedicalTestDto>();
-            foreach (var item in tests)
-            {
-                result.Add(ToDto(item));
-            }
-            return result;
-        }
-
-        public async Task<MedicalTestDto> GetByIdAsync(long id)
-        {
-            var test = await _medicalTestRepository.GetByIdAsync(id)
-                ?? throw new NotFoundException($"Medical test with id {id} was not found.");
-            return ToDto(test);
-        }
+        // No loop here: the repository already returns MedicalTestDto rows
+        public Task<IEnumerable<MedicalTestDto>> GetAllAsync() => _medicalTestRepository.GetAllAsync();
 
         public async Task<MedicalTestDto> CreateAsync(MedicalTestCreateDto dto)
         {
             var test = await ValidateAsync(dto);
 
             var newId = await _medicalTestRepository.InsertAsync(test);
-            return await GetByIdAsync(newId);
+
+            // Read the saved row back (with patient and test names) for the response
+            return await _medicalTestRepository.GetByIdAsync(newId)
+                ?? throw new NotFoundException($"Medical test with id {newId} was not found.");
         }
 
         // ---------------------------------------------------------------
@@ -135,23 +122,6 @@ namespace HospitalManagement.Services
                 ResultRemarks = string.IsNullOrEmpty(remarks) ? null : remarks
             };
         }
-
-        // ---------------------------------------------------------------
-        // Mapping helpers
-        // ---------------------------------------------------------------
-        private static MedicalTestDto ToDto(MedicalTest m) => new()
-        {
-            Id = m.Id,
-            TestCode = $"T{m.Id:D4}",
-            RegistryId = m.RegistryId,
-            RegistryCode = $"H{m.RegistryId:D4}",
-            PatientName = m.PatientName ?? string.Empty,
-            TestId = m.TestId,
-            TestName = m.TestName ?? string.Empty,
-            TestDate = FormatDate(m.TestDate),
-            TestAmount = m.TestAmount,
-            ResultRemarks = m.ResultRemarks
-        };
 
         private static string FormatDate(DateTime value) =>
             value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);

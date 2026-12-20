@@ -21,38 +21,10 @@ namespace HospitalManagement.Services
         }
 
         /// <summary>
-        /// Active tests grouped by category. The SQL query gives each test its group
-        /// name and returns them already in group order (a group is placed by its
-        /// smallest SortOrder, "Others" last), so here a new group starts whenever
-        /// the group name changes.
+        /// Active tests grouped by category ("Others" for none, listed last).
+        /// No loop here: the repository already returns the groups.
         /// </summary>
-        public async Task<IEnumerable<TestCategoryGroupDto>> GetActiveGroupedAsync()
-        {
-            var tests = await _testCatalogRepository.GetByStatusGroupedAsync((int)TestCatalogStatus.Active, OtherCategory);
-
-            var groups = new List<TestCategoryGroupDto>();
-            List<TestCatalogDto>? current = null;
-
-            foreach (var t in tests)
-            {
-                var groupName = t.GroupName ?? OtherCategory;
-
-                if (current is null || !string.Equals(groups[^1].Category, groupName, StringComparison.OrdinalIgnoreCase))
-                {
-                    current = new List<TestCatalogDto>();
-                    groups.Add(new TestCategoryGroupDto { Category = groupName, Tests = current });
-                }
-
-                current.Add(new TestCatalogDto
-                {
-                    Id = t.Id,
-                    TestName = t.TestName,
-                    TestAmount = t.TestAmount,
-                    Category = t.Category
-                });
-            }
-
-            return groups;
-        }
+        public Task<IEnumerable<TestCategoryGroupDto>> GetActiveGroupedAsync()
+            => _testCatalogRepository.GetByStatusGroupedAsync((int)TestCatalogStatus.Active, OtherCategory);
     }
 }

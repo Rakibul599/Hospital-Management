@@ -1,6 +1,8 @@
 using System.Data;
 using HospitalManagement.Data;
+using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
+using HospitalManagement.Services;
 using Microsoft.Data.SqlClient;
 
 namespace HospitalManagement.Repositories
@@ -8,7 +10,7 @@ namespace HospitalManagement.Repositories
     public interface IPatientRegistryRepository
     {
         Task<IEnumerable<PatientRegistry>> GetAllAsync();
-        Task<IEnumerable<PatientRegistry>> GetByStatusAsync(int status);
+        Task<IEnumerable<RegistryDropdownDto>> GetDropdownByStatusAsync(int status);
         Task<PatientRegistry?> GetByIdAsync(long id);
         Task<long> InsertAsync(PatientRegistry registry);
         Task<bool> PatientHasStatusAsync(long patientId, int status);
@@ -57,16 +59,37 @@ namespace HospitalManagement.Repositories
             return reader.Cast<IDataRecord>().Select(Map).ToList();
         }
 
-        public async Task<IEnumerable<PatientRegistry>> GetByStatusAsync(int status)
+        /// <summary>
+        /// Medical Tests registry dropdown: only the 4 columns it shows (code is built from Id).
+        /// </summary>
+        public async Task<IEnumerable<RegistryDropdownDto>> GetDropdownByStatusAsync(int status)
         {
-            var sql = SelectWithJoins + " WHERE r.Status = @Status ORDER BY r.Id;";
+            const string sql = @"
+                SELECT  r.Id, p.FullName, r.AdmitDate, r.Diagnosis
+                FROM    dbo.PatientRegistry r
+                        INNER JOIN dbo.Patient p ON p.Id = r.PatientId
+                WHERE   r.Status = @Status
+                ORDER BY r.Id;";
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
             command.Parameters.Add("@Status", SqlDbType.Int).Value = status;
 
             await using var reader = await command.ExecuteReaderAsync();
-            return reader.Cast<IDataRecord>().Select(Map).ToList();
+            return reader.Cast<IDataRecord>()
+                         .Select(r =>
+                         {
+                             var id = r.GetInt64(0);
+                             return new RegistryDropdownDto
+                             {
+                                 Id = id,
+                                 RegistryCode = $"H{id:D4}",
+                                 PatientName = r.GetString(1),
+                                 AdmitDate = DateDisplay.Format(r.GetDateTime(2)),
+                                 Diagnosis = r.GetString(3)
+                             };
+                         })
+                         .ToList();
         }
 
         public async Task<PatientRegistry?> GetByIdAsync(long id)
