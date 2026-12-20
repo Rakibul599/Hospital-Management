@@ -1,0 +1,102 @@
+@using HospitalManagement.Models.Enums
+@{
+    ViewData["Title"] = "Patients";
+}
+
+<!-- Add Patient -->
+<section class="hm-card">
+    <h2 class="hm-card-title">Add Patient (Basic Info)</h2>
+
+    <div id="formAlert" class="alert d-none" role="alert"></div>
+
+    <form id="patientForm" novalidate autocomplete="off">
+        <div class="row g-3">
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="fullName" class="hm-label">Full Name <span class="req">*</span></label>
+                <input type="text" id="fullName" name="fullName" class="form-control" />
+                <div class="invalid-feedback" data-error-for="fullName"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="age" class="hm-label">Age <span class="req">*</span></label>
+                <input type="text" inputmode="numeric" id="age" name="age" class="form-control" />
+                <div class="invalid-feedback" data-error-for="age"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="gender" class="hm-label">Gender <span class="req">*</span></label>
+                <select id="gender" name="gender" class="form-select">
+                    <option value="">-- Select --</option>
+                    @foreach (var g in Enum.GetValues<Gender>())
+                    {
+                        <option value="@((int)g)">@g</option>
+                    }
+                </select>
+                <div class="invalid-feedback" data-error-for="gender"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="bloodGroup" class="hm-label">Blood Group</label>
+                <select id="bloodGroup" name="bloodGroup" class="form-select">
+                    <option value="">-- Select --</option>
+                    @foreach (var bg in Enum.GetValues<BloodGroup>())
+                    {
+                        <option value="@((int)bg)">@bg.ToDisplay()</option>
+                    }
+                </select>
+                <div class="invalid-feedback" data-error-for="bloodGroup"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="phone" class="hm-label">Phone</label>
+                <input type="text" id="phone" name="phone" class="form-control" />
+                <div class="invalid-feedback" data-error-for="phone"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="address" class="hm-label">Address</label>
+                <input type="text" id="address" name="address" class="form-control" />
+                <div class="invalid-feedback" data-error-for="address"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="emergencyContract" class="hm-label">Emergency Contact</label>
+                <input type="text" id="emergencyContract" name="emergencyContract" class="form-control" />
+                <div class="invalid-feedback" data-error-for="emergencyContract"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2 d-flex align-items-start hm-btn-cell">
+                <button type="submit" id="btnSavePatient" class="btn hm-btn-primary w-100">Save Patient</button>
+            </div>
+        </div>
+    </form>
+</section>
+
+<!-- Patient List -->
+<section class="hm-card">
+    <h2 class="hm-card-title">Patient List</h2>
+
+    <div class="table-responsive">
+        <table class="table hm-table mb-0">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Name</th>
+                    <th class="text-end">Age</th>
+                    <th>Gender</th>
+                    <th>Blood</th>
+                    <th>Phone</th>
+                    <th>Address</th>
+                    <th>Emergency Contact</th>
+                </tr>
+            </thead>
+            <tbody id="patientTableBody">
+                <tr><td colspan="8" class="text-center text-muted py-4">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@section Scripts {
+    <script src="~/js/patient.js" asp-append-version="true"></script>
+}

@@ -1,0 +1,97 @@
+@using System.Globalization
+@model HospitalManagement.Models.MedicalTestPageViewModel
+@{
+    ViewData["Title"] = "Medical Tests";
+    var hasAdmitted = Model.AdmittedRegistries.Any();
+}
+
+<!-- Add Medical Test Record -->
+<section class="hm-card">
+    <h2 class="hm-card-title">Add Medical Test Record</h2>
+
+    <div id="formAlert" class="alert d-none" role="alert"></div>
+
+    <form id="medicalTestForm" novalidate autocomplete="off">
+        <div class="row g-3">
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="registryId" class="hm-label">Patient Registry <span class="req">*</span></label>
+                <select id="registryId" name="registryId" class="form-select">
+                    <option value="">@(hasAdmitted ? "-- Select registry --" : "-- No admitted patient --")</option>
+                    @foreach (var r in Model.AdmittedRegistries)
+                    {
+                        <option value="@r.Id">@r.RegistryCode — @r.PatientName — @r.AdmitDate — @r.Diagnosis</option>
+                    }
+                </select>
+                <div class="invalid-feedback" data-error-for="registryId"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="testId" class="hm-label">Test Name <span class="req">*</span></label>
+                <select id="testId" name="testId" class="form-select">
+                    <option value="" data-amount="">-- Select test --</option>
+                    @foreach (var group in Model.TestGroups)
+                    {
+                        <optgroup label="@group.Category">
+                            @foreach (var t in group.Tests)
+                            {
+                                <option value="@t.Id" data-amount="@t.TestAmount.ToString("0.##", CultureInfo.InvariantCulture)">@t.TestName</option>
+                            }
+                        </optgroup>
+                    }
+                </select>
+                <div class="invalid-feedback" data-error-for="testId"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="testDate" class="hm-label">Test Date <span class="req">*</span></label>
+                <input type="date" id="testDate" name="testDate" class="form-control"
+                       value="@DateTime.Today.ToString("yyyy-MM-dd")" />
+                <div class="invalid-feedback" data-error-for="testDate"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="testAmount" class="hm-label">Test Amount <span class="req">*</span></label>
+                <input type="text" id="testAmount" class="form-control" readonly tabindex="-1"
+                       title="Taken from the test catalog" />
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="resultRemarks" class="hm-label">Result / Remarks</label>
+                <input type="text" id="resultRemarks" name="resultRemarks" class="form-control" />
+                <div class="invalid-feedback" data-error-for="resultRemarks"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2 d-flex align-items-start hm-btn-cell">
+                <button type="submit" id="btnSaveTest" class="btn hm-btn-primary w-100">Save Test</button>
+            </div>
+        </div>
+    </form>
+</section>
+
+<!-- Medical Test Records -->
+<section class="hm-card">
+    <h2 class="hm-card-title">Medical Test Records</h2>
+
+    <div class="hm-table-scroll">
+        <table class="table hm-table mb-0 text-nowrap">
+            <thead>
+                <tr>
+                    <th>Test ID</th>
+                    <th>Registry ID</th>
+                    <th>Patient</th>
+                    <th>Test Name</th>
+                    <th>Test Date</th>
+                    <th class="text-end">Amount</th>
+                    <th>Result / Remarks</th>
+                </tr>
+            </thead>
+            <tbody id="medicalTestTableBody">
+                <tr><td colspan="7" class="text-center text-muted py-4">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@section Scripts {
+    <script src="~/js/medical-test.js" asp-append-version="true"></script>
+}

@@ -1,0 +1,145 @@
+@{
+    ViewData["Title"] = "Patient Details";
+}
+
+<div id="detailPage" class="hm-detail" data-registry-id="@ViewData["RegistryId"]">
+
+    <div class="hm-detail-title">
+        <div>
+            <h2 class="hm-detail-heading">Patient Details Report</h2>
+            <p class="hm-detail-sub">
+                Registry <strong data-f="registryCode">—</strong> · Generated <span data-f="generated"></span>
+            </p>
+        </div>
+        <span class="hm-badge hm-badge-lg d-none" id="detailStatus"></span>
+    </div>
+
+    <div class="hm-card d-none" id="detailError">
+        <p class="text-center text-muted py-3 mb-0" id="detailErrorText">Registry record not found.</p>
+    </div>
+
+    <div class="text-center text-muted py-4" id="detailLoading">Loading...</div>
+
+    <div id="detailContent" class="d-none">
+
+        <!-- Summary -->
+        <section class="hm-stats">
+            <div class="hm-stat">
+                <div class="hm-stat-label">Total Bill</div>
+                <div class="hm-stat-value" data-f="totalBill"></div>
+            </div>
+            <div class="hm-stat">
+                <div class="hm-stat-label">Test Total</div>
+                <div class="hm-stat-value" data-f="testTotal"></div>
+            </div>
+            <div class="hm-stat">
+                <div class="hm-stat-label">Paid</div>
+                <div class="hm-stat-value hm-stat-paid" data-f="paidAmount"></div>
+            </div>
+            <div class="hm-stat">
+                <div class="hm-stat-label">Due</div>
+                <div class="hm-stat-value" data-f="dueAmount" data-due></div>
+            </div>
+        </section>
+
+        <div class="hm-detail-cols">
+            <!-- Patient -->
+            <section class="hm-card">
+                <h2 class="hm-card-title">Patient Information</h2>
+                <dl class="hm-info-list">
+                    <div><dt>Patient ID</dt><dd data-f="patientCode"></dd></div>
+                    <div><dt>Name</dt><dd data-f="patientName"></dd></div>
+                    <div><dt>Age</dt><dd data-f="age"></dd></div>
+                    <div><dt>Gender</dt><dd data-f="gender"></dd></div>
+                    <div><dt>Blood Group</dt><dd data-f="bloodGroup"></dd></div>
+                    <div><dt>Phone</dt><dd data-f="phone"></dd></div>
+                    <div><dt>Address</dt><dd data-f="address"></dd></div>
+                    <div><dt>Emergency Contact</dt><dd data-f="emergencyContract"></dd></div>
+                </dl>
+            </section>
+
+            <!-- Admission -->
+            <section class="hm-card">
+                <h2 class="hm-card-title">Admission Information</h2>
+                <dl class="hm-info-list">
+                    <div><dt>Diagnosis</dt><dd data-f="diagnosis"></dd></div>
+                    <div><dt>Doctor In Charge</dt><dd data-f="doctorDisplay"></dd></div>
+                    <div><dt>Cabin No</dt><dd data-f="cabinNo"></dd></div>
+                    <div><dt>Cabin Fee / Day</dt><dd data-f="cabinFeePerDay"></dd></div>
+                    <div><dt>Admit Date</dt><dd data-f="admitDate"></dd></div>
+                    <div><dt>Release Date</dt><dd data-f="releaseDate"></dd></div>
+                    <div><dt>Days Stayed</dt><dd data-f="days"></dd></div>
+                    <div class="d-none" data-show="death"><dt>Date of Death</dt><dd class="hm-death-text" data-f="dateOfDeath"></dd></div>
+                    <div class="d-none" data-show="death"><dt>Cause of Death</dt><dd class="hm-death-text" data-f="reasonOfDeath"></dd></div>
+                </dl>
+            </section>
+        </div>
+
+        <!-- Medical tests -->
+        <section class="hm-card">
+            <h2 class="hm-card-title">Medical Tests (<span data-f="testCount"></span>)</h2>
+            <div class="hm-table-scroll">
+                <table class="table hm-table mb-0 text-nowrap">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Test ID</th>
+                            <th>Test Name</th>
+                            <th>Test Date</th>
+                            <th>Result / Remarks</th>
+                            <th class="text-end">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody id="detailTestBody"></tbody>
+                    <tfoot>
+                        <tr class="hm-total-row">
+                            <td colspan="5">Test Total</td>
+                            <td class="text-end" data-f="testTotal"></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </section>
+
+        <!-- Bill -->
+        <section class="hm-card">
+            <h2 class="hm-card-title">Bill Breakdown</h2>
+            <table class="table hm-bill-table mb-0">
+                <tbody>
+                    <tr>
+                        <td>Cabin (<span data-f="days"></span> days × <span data-f="cabinFeePerDay"></span>)</td>
+                        <td class="text-end" data-f="cabinTotal"></td>
+                    </tr>
+                    <tr>
+                        <td>Medical Tests (<span data-f="testCount"></span>)</td>
+                        <td class="text-end" data-f="testTotal"></td>
+                    </tr>
+                    <tr>
+                        <td>Doctor Fee</td>
+                        <td class="text-end" data-f="doctorFee"></td>
+                    </tr>
+                    <tr>
+                        <td>Other Charges</td>
+                        <td class="text-end" data-f="otherCharges"></td>
+                    </tr>
+                    <tr class="hm-bill-total">
+                        <td><strong>Total Bill</strong></td>
+                        <td class="text-end"><strong data-f="totalBill"></strong></td>
+                    </tr>
+                    <tr>
+                        <td>Paid</td>
+                        <td class="text-end hm-money-paid" data-f="paidAmount"></td>
+                    </tr>
+                    <tr>
+                        <td><strong>Due</strong></td>
+                        <td class="text-end"><strong data-f="dueAmount" data-due></strong></td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/patient-report-details.js" asp-append-version="true"></script>
+}

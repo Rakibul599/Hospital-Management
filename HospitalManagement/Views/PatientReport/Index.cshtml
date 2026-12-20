@@ -1,0 +1,113 @@
+@using HospitalManagement.Models.Enums
+@{
+    ViewData["Title"] = "Patient Report";
+}
+
+<!-- Summary cards (filled by patient-report.js) -->
+<section class="hm-stats">
+    <div class="hm-stat">
+        <div class="hm-stat-label">Total Patients</div>
+        <div class="hm-stat-value" id="statTotalPatients">—</div>
+    </div>
+    <div class="hm-stat">
+        <div class="hm-stat-label">Currently Admitted</div>
+        <div class="hm-stat-value" id="statAdmitted">—</div>
+    </div>
+    <div class="hm-stat">
+        <div class="hm-stat-label">Deceased</div>
+        <div class="hm-stat-value" id="statDeceased">—</div>
+    </div>
+    <div class="hm-stat">
+        <div class="hm-stat-label">Total Billed</div>
+        <div class="hm-stat-value" id="statBilled">—</div>
+    </div>
+    <div class="hm-stat">
+        <div class="hm-stat-label">Total Paid</div>
+        <div class="hm-stat-value hm-stat-paid" id="statPaid">—</div>
+    </div>
+    <div class="hm-stat">
+        <div class="hm-stat-label">Total Due</div>
+        <div class="hm-stat-value hm-stat-due" id="statDue">—</div>
+    </div>
+</section>
+
+<!-- Patient Full Report -->
+<section class="hm-card">
+    <h2 class="hm-card-title">Patient Full Report</h2>
+
+    <div id="reportAlert" class="alert alert-danger d-none" role="alert"></div>
+
+    <form id="reportFilterForm" class="hm-filter" novalidate autocomplete="off">
+        <div class="hm-filter-field">
+            <label for="fromDate" class="hm-label">From Date</label>
+            <input type="date" id="fromDate" name="fromDate" class="form-control" />
+            <div class="invalid-feedback" data-error-for="fromDate"></div>
+        </div>
+
+        <div class="hm-filter-field">
+            <label for="toDate" class="hm-label">To Date</label>
+            <input type="date" id="toDate" name="toDate" class="form-control" />
+            <div class="invalid-feedback" data-error-for="toDate"></div>
+        </div>
+
+        <div class="hm-filter-field">
+            <label for="status" class="hm-label">Status</label>
+            <select id="status" name="status" class="form-select">
+                <option value="">All</option>
+                @foreach (var s in Enum.GetValues<RegistryStatus>())
+                {
+                    <option value="@((int)s)">@s</option>
+                }
+            </select>
+            <div class="invalid-feedback" data-error-for="status"></div>
+        </div>
+
+        <div class="hm-filter-field">
+            <label for="payment" class="hm-label">Payment</label>
+            <select id="payment" name="payment" class="form-select">
+                <option value="">All</option>
+                <option value="@((int)PaymentFilter.Paid)">Fully Paid</option>
+                <option value="@((int)PaymentFilter.Due)">Has Due</option>
+            </select>
+            <div class="invalid-feedback" data-error-for="payment"></div>
+        </div>
+
+        <div class="hm-filter-btn">
+            <button type="submit" id="btnView" class="btn hm-btn-primary">View</button>
+        </div>
+    </form>
+
+    <div class="hm-table-scroll">
+        <table class="table hm-table mb-0 text-nowrap">
+            <thead>
+                <tr>
+                    <th>Patient ID</th>
+                    <th>Name</th>
+                    <th class="text-end">Age</th>
+                    <th>Gender</th>
+                    <th>Registry ID</th>
+                    <th>Diagnosis</th>
+                    <th>Doctor</th>
+                    <th>Cabin</th>
+                    <th>Admit</th>
+                    <th>Release</th>
+                    <th>Status</th>
+                    <th class="text-end">Tests</th>
+                    <th class="text-end">Test Total</th>
+                    <th class="text-end">Total Bill</th>
+                    <th class="text-end">Paid</th>
+                    <th class="text-end">Due</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody id="reportTableBody">
+                <tr><td colspan="17" class="text-center text-muted py-4">Loading...</td></tr>
+            </tbody>
+            <tfoot id="reportTableFoot"></tfoot>
+        </table>
+    </div>
+</section>
+
+@section Scripts {
+    <script src="~/js/patient-report.js" asp-append-version="true"></script>
+}

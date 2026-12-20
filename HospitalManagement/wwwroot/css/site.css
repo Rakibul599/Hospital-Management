@@ -1,0 +1,322 @@
+/* =========================================================
+   Hospital Patient Management - global styles
+   ========================================================= */
+:root {
+  --hm-primary: #2272b6;
+  --hm-primary-dark: #1b5e96;
+  --hm-bg: #f3f5f8;
+  --hm-border: #e1e5ea;
+  --hm-text: #1f2933;
+  --hm-muted: #5f6b7a;
+  --hm-table-head: #eef2f6;
+}
+
+html { font-size: 14px; }
+
+body {
+  background: var(--hm-bg);
+  color: var(--hm-text);
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+}
+
+/* ---------- Header ---------- */
+.hm-header {
+  background: var(--hm-primary);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .9rem 1.6rem;
+}
+.hm-header-icon { font-size: 1.4rem; line-height: 1; }
+.hm-header-title { font-size: 1.45rem; font-weight: 700; margin: 0; }
+
+/* ---------- Tabs ---------- */
+.hm-tabs {
+  background: #fff;
+  border-bottom: 1px solid var(--hm-border);
+  display: flex;
+  gap: .25rem;
+  padding: 0 1.2rem;
+  overflow-x: auto;
+}
+.hm-tab {
+  color: var(--hm-muted);
+  font-size: .95rem;
+  padding: .9rem 1rem;
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.hm-tab:hover { color: var(--hm-primary); }
+.hm-tab.active {
+  color: var(--hm-primary);
+  font-weight: 600;
+  border-bottom-color: var(--hm-primary);
+}
+.hm-tab.disabled { cursor: not-allowed; opacity: .8; }
+
+/* ---------- Layout ---------- */
+.hm-main {
+  max-width: 1360px;
+  margin: 1.5rem auto;
+  padding: 0 1rem;
+}
+
+.hm-card {
+  background: #fff;
+  border: 1px solid var(--hm-border);
+  border-radius: 8px;
+  padding: 1.3rem 1.3rem 1.2rem;
+  margin-bottom: 1.4rem;
+}
+.hm-card-title { font-size: 1.15rem; font-weight: 700; margin-bottom: 1rem; }
+
+/* ---------- Form ---------- */
+.hm-label {
+  display: block;
+  font-size: .85rem;
+  color: var(--hm-muted);
+  margin-bottom: .35rem;
+}
+.hm-label .req { color: var(--hm-muted); }
+
+.hm-card .form-control,
+.hm-card .form-select {
+  height: 2.65rem;
+  border-color: #cfd6de;
+  border-radius: 5px;
+}
+.hm-card .form-control:focus,
+.hm-card .form-select:focus {
+  border-color: var(--hm-primary);
+  box-shadow: 0 0 0 .2rem rgba(34, 114, 182, .2);
+}
+
+.hm-btn-cell { padding-top: 1.55rem; } /* aligns button with inputs (label height) */
+.hm-btn-primary {
+  background: var(--hm-primary);
+  color: #fff;
+  height: 2.4rem;
+  font-weight: 600;
+  border-radius: 5px;
+}
+.hm-btn-primary:hover,
+.hm-btn-primary:focus { background: var(--hm-primary-dark); color: #fff; }
+.hm-btn-primary:disabled { background: var(--hm-primary); color: #fff; opacity: .7; }
+
+/* ---------- Table ---------- */
+.hm-table { font-size: .95rem; }
+.hm-table thead th {
+  background: var(--hm-table-head);
+  color: var(--hm-muted);
+  font-size: .8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+  padding: .8rem .65rem;
+  border-bottom: 1px solid var(--hm-border);
+  white-space: nowrap;
+}
+.hm-table tbody td {
+  padding: .7rem .65rem;
+  border-bottom: 1px solid var(--hm-border);
+  vertical-align: middle;
+}
+.hm-table tbody tr:nth-child(even) td { background: #f8fafc; }
+.hm-table tbody tr.hm-row-new td { animation: hm-flash 1.6s ease-out; }
+
+@keyframes hm-flash {
+  from { background: #dbeafe; }
+  to   { background: transparent; }
+}
+
+/* ---------- Status badges ---------- */
+.hm-badge {
+  display: inline-block;
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.hm-badge-admitted { background: #e0edfb; color: #1d5fa3; }
+.hm-badge-released { background: #dcf3e5; color: #1f7a45; }
+.hm-badge-deceased { background: #fbe0e0; color: #b42318; }
+.hm-badge-default  { background: #eef2f6; color: var(--hm-muted); }
+
+/* ---------- Money columns ---------- */
+.hm-money-paid { color: #1f7a45; font-weight: 700; }
+.hm-money-due  { color: #c0392b; font-weight: 700; }
+.hm-money-zero { color: var(--hm-text); font-weight: 700; }
+
+/* ---------- Scrollable wide table ---------- */
+.hm-table-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: .25rem;
+}
+
+/* ---------- Small buttons ---------- */
+.hm-btn-release {
+  background: #e4e9f0;
+  color: var(--hm-text);
+  border: 0;
+  border-radius: 6px;
+  font-size: .85rem;
+  padding: .3rem .75rem;
+}
+.hm-btn-release:hover { background: #d5dce6; }
+
+.hm-btn-secondary {
+  background: #e4e9f0;
+  color: var(--hm-text);
+  font-weight: 600;
+  border-radius: 5px;
+  height: 2.4rem;
+  padding: 0 1.1rem;
+}
+.hm-btn-secondary:hover { background: #d5dce6; color: var(--hm-text); }
+
+/* ---------- Release modal ---------- */
+.hm-modal { max-width: 440px; }
+.hm-modal .modal-content { border: 0; border-radius: 10px; overflow: hidden; }
+
+.hm-modal-header {
+  background: var(--hm-primary);
+  color: #fff;
+  padding: 1.2rem 1.3rem 1.1rem;
+}
+.hm-modal-title { font-size: 1.3rem; font-weight: 700; margin: 0 0 .35rem; }
+.hm-modal-meta { display: flex; gap: 1rem; font-size: .88rem; margin-bottom: .9rem; }
+.hm-modal-due {
+  background: #fff;
+  color: #c0392b;
+  font-weight: 700;
+  border-radius: 6px;
+  padding: .55rem .8rem;
+}
+
+.hm-modal-body { padding: 1.2rem 1.3rem .4rem; }
+.hm-help { color: var(--hm-muted); font-size: .8rem; margin-top: .35rem; }
+
+.hm-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: .6rem;
+  padding: 1rem 1.3rem 1.2rem;
+}
+.hm-modal-footer .hm-btn-primary { padding: 0 1.3rem; }
+
+/* ---------- Deceased ---------- */
+.hm-death-box {
+  background: #fdeeee;
+  border: 1px solid #f3c2c2;
+  border-radius: 8px;
+  padding: .9rem .9rem 1rem;
+}
+.hm-death-note {
+  display: block;
+  color: #c0392b;
+  font-size: .75rem;
+  margin-top: .2rem;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Read-only (auto-filled) inputs ---------- */
+.hm-card .form-control[readonly] {
+  background: #eef1f5;
+  color: var(--hm-muted);
+  cursor: default;
+}
+.hm-card .form-control[readonly]:focus { border-color: #cfd6de; box-shadow: none; }
+
+/* ---------- Report: summary cards ---------- */
+.hm-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1.4rem;
+}
+.hm-stat {
+  background: #fff;
+  border: 1px solid var(--hm-border);
+  border-radius: 8px;
+  padding: .9rem 1.1rem 1rem;
+  min-width: 180px;
+  flex: 0 1 180px;
+}
+.hm-stat-label { color: var(--hm-muted); font-size: .82rem; margin-bottom: .3rem; }
+.hm-stat-value { font-size: 1.45rem; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.hm-stat-paid  { color: #1f7a45; }
+.hm-stat-due   { color: #c0392b; }
+
+/* ---------- Report: filter bar ---------- */
+.hm-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .6rem;
+  margin-bottom: 1rem;
+}
+.hm-filter-field { width: 180px; }
+.hm-filter-btn { padding-top: 1.6rem; }
+.hm-filter-btn .hm-btn-primary { padding: 0 1rem; }
+
+/* ---------- Report: table ---------- */
+.hm-total-row td {
+  background: var(--hm-table-head) !important;
+  font-weight: 700;
+  border-bottom: 1px solid var(--hm-border);
+  padding: .7rem .65rem;
+}
+.hm-btn-details {
+  background: var(--hm-primary);
+  color: #fff;
+  font-size: .8rem;
+  font-weight: 600;
+  border-radius: 5px;
+  padding: .25rem .65rem;
+}
+.hm-btn-details:hover { background: var(--hm-primary-dark); color: #fff; }
+
+/* ---------- Patient Details report (new tab) ---------- */
+.hm-detail { max-width: 1100px; margin: 0 auto; }
+.hm-detail-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .8rem;
+  margin-bottom: 1.2rem;
+}
+.hm-detail-heading { font-size: 1.45rem; font-weight: 700; margin: 0 0 .25rem; }
+.hm-detail-sub { color: var(--hm-muted); margin: 0; }
+.hm-badge-lg { font-size: .9rem; padding: .35rem 1rem; }
+
+.hm-detail-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 0 1.4rem;
+}
+
+.hm-info-list {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: .65rem .8rem;
+  margin: 0;
+}
+.hm-info-list > div { display: contents; }
+.hm-info-list > div.d-none { display: none !important; }
+.hm-info-list dt { color: var(--hm-muted); font-size: .85rem; font-weight: 600; }
+.hm-info-list dd { margin: 0; }
+.hm-death-text { color: #c0392b; font-weight: 700; }
+
+.hm-bill-table { max-width: 520px; }
+.hm-bill-table td { padding: .6rem .5rem; border-bottom: 1px solid var(--hm-border); }
+.hm-bill-table tr.hm-bill-total td { border-top: 2px solid var(--hm-border); }
+
+a.hm-btn-details { text-decoration: none; }

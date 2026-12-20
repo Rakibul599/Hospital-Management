@@ -1,0 +1,42 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - Hospital Management</title>
+    <script type="importmap"></script>
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/HospitalManagement.styles.css" asp-append-version="true" />
+</head>
+<body>
+    @{
+        var activeTab = ViewData["ActiveTab"] as string;
+        string TabClass(string name) => activeTab == name ? "hm-tab active" : "hm-tab";
+    }
+
+    <header class="hm-header">
+        <span class="hm-header-icon" aria-hidden="true">🏥</span>
+        <h1 class="hm-header-title">Hospital Patient Management &amp; Report</h1>
+    </header>
+
+    @if (ViewData["HideTabs"] is not true)
+    {
+        <nav class="hm-tabs">
+            <a class="@TabClass("Patients")" asp-controller="Patient" asp-action="Index">1. Patients</a>
+            <a class="@TabClass("Registry")" asp-controller="PatientRegistry" asp-action="Index">2. Patient Registry</a>
+            <a class="@TabClass("MedicalTests")" asp-controller="MedicalTest" asp-action="Index">3. Medical Tests</a>
+            <a class="@TabClass("Report")" asp-controller="PatientReport" asp-action="Index"><span aria-hidden="true">📊</span> Patient Report</a>
+        </nav>
+    }
+
+    <main role="main" class="hm-main">
+        @RenderBody()
+    </main>
+
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/js/site.js" asp-append-version="true"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

@@ -1,0 +1,188 @@
+@model HospitalManagement.Models.PatientRegistryPageViewModel
+@{
+    ViewData["Title"] = "Patient Registry";
+}
+
+<!-- Add Patient Registry -->
+<section class="hm-card">
+    <h2 class="hm-card-title">Add Patient Registry (Admission)</h2>
+
+    <div id="formAlert" class="alert d-none" role="alert"></div>
+
+    <form id="registryForm" novalidate autocomplete="off">
+        <div class="row g-3">
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="patientId" class="hm-label">Patient <span class="req">*</span></label>
+                <select id="patientId" name="patientId" class="form-select">
+                    <option value="">-- Select patient --</option>
+                    @foreach (var p in Model.Patients)
+                    {
+                        <option value="@p.Id">@p.PatientCode — @p.FullName (@(p.Age)y)</option>
+                    }
+                </select>
+                <div class="invalid-feedback" data-error-for="patientId"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="admitDate" class="hm-label">Admit Date <span class="req">*</span></label>
+                <input type="date" id="admitDate" name="admitDate" class="form-control"
+                       value="@DateTime.Today.ToString("yyyy-MM-dd")" />
+                <div class="invalid-feedback" data-error-for="admitDate"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="diagnosis" class="hm-label">Diagnosis / Reason <span class="req">*</span></label>
+                <input type="text" id="diagnosis" name="diagnosis" class="form-control" placeholder="e.g. Cardiac attack" />
+                <div class="invalid-feedback" data-error-for="diagnosis"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="doctorId" class="hm-label">Doctor In Charge <span class="req">*</span></label>
+                <select id="doctorId" name="doctorId" class="form-select">
+                    <option value="">-- Select doctor --</option>
+                    @foreach (var group in Model.DoctorGroups)
+                    {
+                        <optgroup label="@group.Specialization">
+                            @foreach (var d in group.Doctors)
+                            {
+                                <option value="@d.Id">@d.FullName</option>
+                            }
+                        </optgroup>
+                    }
+                </select>
+                <div class="invalid-feedback" data-error-for="doctorId"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="cabinNo" class="hm-label">Cabin No <span class="req">*</span></label>
+                <input type="text" id="cabinNo" name="cabinNo" class="form-control" />
+                <div class="invalid-feedback" data-error-for="cabinNo"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="cabinFeePerDay" class="hm-label">Cabin Fee / Day <span class="req">*</span></label>
+                <input type="text" inputmode="decimal" id="cabinFeePerDay" name="cabinFeePerDay" class="form-control" />
+                <div class="invalid-feedback" data-error-for="cabinFeePerDay"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="doctorFee" class="hm-label">Doctor Fee <span class="req">*</span></label>
+                <input type="text" inputmode="decimal" id="doctorFee" name="doctorFee" class="form-control" />
+                <div class="invalid-feedback" data-error-for="doctorFee"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="otherCharges" class="hm-label">Other Charges</label>
+                <input type="text" inputmode="decimal" id="otherCharges" name="otherCharges" class="form-control" value="0" />
+                <div class="invalid-feedback" data-error-for="otherCharges"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label for="paidAmount" class="hm-label">Paid Amount at Registry <span class="req">*</span></label>
+                <input type="text" inputmode="decimal" id="paidAmount" name="paidAmount" class="form-control" />
+                <div class="invalid-feedback" data-error-for="paidAmount"></div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-2 d-flex align-items-start hm-btn-cell">
+                <button type="submit" id="btnSaveRegistry" class="btn hm-btn-primary w-100">Save Registry</button>
+            </div>
+        </div>
+    </form>
+</section>
+
+<!-- Patient Registry list -->
+<section class="hm-card">
+    <h2 class="hm-card-title">Patient Registry</h2>
+
+    <div class="hm-table-scroll">
+        <table class="table hm-table mb-0 text-nowrap">
+            <thead>
+                <tr>
+                    <th>Registry ID</th>
+                    <th>Patient</th>
+                    <th>Admit</th>
+                    <th>Diagnosis</th>
+                    <th>Doctor</th>
+                    <th>Cabin</th>
+                    <th class="text-end">Cabin Fee/Day</th>
+                    <th class="text-end">Doctor Fee</th>
+                    <th class="text-end">Days</th>
+                    <th>Release</th>
+                    <th>Status</th>
+                    <th class="text-end">Paid</th>
+                    <th class="text-end">Due</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody id="registryTableBody">
+                <tr><td colspan="14" class="text-center text-muted py-4">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- Release modal -->
+<div class="modal fade" id="releaseModal" tabindex="-1" aria-labelledby="releasePatientName" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered hm-modal">
+        <div class="modal-content">
+            <div class="hm-modal-header">
+                <h3 id="releasePatientName" class="hm-modal-title"></h3>
+                <div class="hm-modal-meta">
+                    <span>Age: <strong id="releasePatientAge"></strong></span>
+                    <span>Admit Date: <strong id="releaseAdmitDate"></strong></span>
+                </div>
+                <div class="hm-modal-due">
+                    <span aria-hidden="true">⚠</span> Due on release: <span id="releaseDueAmount">—</span>
+                </div>
+            </div>
+
+            <form id="releaseForm" novalidate autocomplete="off">
+                <div class="modal-body hm-modal-body">
+                    <div id="releaseAlert" class="alert alert-danger d-none" role="alert"></div>
+
+                    <div class="mb-3">
+                        <label for="releaseDate" class="hm-label">Release Date <span class="req">*</span></label>
+                        <input type="datetime-local" id="releaseDate" name="releaseDate" class="form-control" />
+                        <div class="invalid-feedback" data-error-for="releaseDate"></div>
+                    </div>
+
+                    <div class="form-check mb-3">
+                        <input type="checkbox" id="isDeceased" name="isDeceased" class="form-check-input" />
+                        <label for="isDeceased" class="form-check-label">Patient deceased</label>
+                    </div>
+
+                    <div id="deathSection" class="hm-death-box mb-3 d-none">
+                        <div class="mb-3">
+                            <label for="dateOfDeath" class="hm-label">Date of Death <span class="req">*</span></label>
+                            <input type="date" id="dateOfDeath" name="dateOfDeath" class="form-control" />
+                            <div class="invalid-feedback" data-error-for="dateOfDeath"></div>
+                        </div>
+                        <div>
+                            <label for="reasonOfDeath" class="hm-label">Reason of Death <span class="req">*</span></label>
+                            <input type="text" id="reasonOfDeath" name="reasonOfDeath" class="form-control"
+                                   placeholder="e.g. Cardiac arrest" />
+                            <div class="invalid-feedback" data-error-for="reasonOfDeath"></div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="paymentAmount" class="hm-label">Payment Amount <span class="req">*</span></label>
+                        <input type="text" inputmode="decimal" id="paymentAmount" name="paymentAmount"
+                               class="form-control" placeholder="Enter exact due amount" />
+                        <div class="invalid-feedback" data-error-for="paymentAmount"></div>
+                        <div class="hm-help" id="paymentHelp"></div>
+                    </div>
+                </div>
+
+                <div class="hm-modal-footer">
+                    <button type="button" class="btn hm-btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" id="btnRelease" class="btn hm-btn-primary" disabled>Release</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/patient-registry.js" asp-append-version="true"></script>
+}
