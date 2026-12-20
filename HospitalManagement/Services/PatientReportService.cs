@@ -1,7 +1,6 @@
 using System.Globalization;
 using HospitalManagement.Exceptions;
 using HospitalManagement.Models.DTOs;
-using HospitalManagement.Models.Entities;
 using HospitalManagement.Models.Enums;
 using HospitalManagement.Repositories;
 
@@ -36,105 +35,16 @@ namespace HospitalManagement.Services
                 _ => null
             };
 
-            var (rows, totals) = await _reportRepository.GetReportAsync(
+            // No loop here: the repository already returns the rows, summary and grand total
+            return await _reportRepository.GetReportAsync(
                 fromDate, toDate, status, hasDue, DateTime.Now,
                 (int)RegistryStatus.Admitted, (int)RegistryStatus.Deceased);
-
-            var rowDtos = new List<PatientReportRowDto>();
-            foreach (var row in rows)
-            {
-                rowDtos.Add(ToRowDto(row));
-            }
-
-            return new PatientReportDto
-            {
-                Rows = rowDtos,
-                Summary = new PatientReportSummaryDto
-                {
-                    TotalPatients = totals.TotalPatients,
-                    CurrentlyAdmitted = totals.CurrentlyAdmitted,
-                    Deceased = totals.Deceased,
-                    TotalBilled = totals.TotalBill,
-                    TotalPaid = totals.Paid,
-                    TotalDue = totals.Due
-                },
-                GrandTotal = new PatientReportTotalDto
-                {
-                    Records = totals.Records,
-                    Tests = totals.Tests,
-                    TestTotal = totals.TestTotal,
-                    TotalBill = totals.TotalBill,
-                    Paid = totals.Paid,
-                    Due = totals.Due
-                }
-            };
         }
 
         /// <summary>Full report of one registry (Details page). Bill is calculated in SQL.</summary>
         public async Task<PatientDetailDto> GetDetailAsync(long registryId)
-        {
-            var (header, tests) = await _reportRepository.GetDetailAsync(registryId, DateTime.Now);
-            if (header is null)
-                throw new NotFoundException($"Registry with id {registryId} was not found.");
-
-            var testDtos = new List<PatientDetailTestDto>();
-            foreach (var t in tests)
-            {
-                testDtos.Add(new PatientDetailTestDto
-                {
-                    TestCode = $"T{t.Id:D4}",
-                    TestName = t.TestName ?? string.Empty,
-                    TestDate = DateDisplay.Format(t.TestDate),
-                    ResultRemarks = t.ResultRemarks,
-                    TestAmount = t.TestAmount
-                });
-            }
-
-            var h = header;
-            return new PatientDetailDto
-            {
-                RegistryId = h.RegistryId,
-                RegistryCode = $"H{h.RegistryId:D4}",
-                Status = h.Status,
-                StatusText = Enum.IsDefined(typeof(RegistryStatus), h.Status)
-                    ? ((RegistryStatus)h.Status).ToString()
-                    : "Unknown",
-
-                PatientCode = $"P{h.PatientId:D4}",
-                PatientName = h.PatientName,
-                Age = h.Age,
-                Gender = Enum.IsDefined(typeof(Gender), h.Gender) ? ((Gender)h.Gender).ToString() : string.Empty,
-                BloodGroup = h.BloodGroup is int bg && Enum.IsDefined(typeof(BloodGroup), bg)
-                    ? ((BloodGroup)bg).ToDisplay()
-                    : null,
-                Phone = h.Phone,
-                Address = h.Address,
-                EmergencyContract = h.EmergencyContract,
-
-                Diagnosis = h.Diagnosis,
-                DoctorDisplay = string.IsNullOrWhiteSpace(h.DoctorSpecialization)
-                    ? h.DoctorName
-                    : $"{h.DoctorName} ({h.DoctorSpecialization})",
-                CabinNo = h.CabinNo,
-                CabinFeePerDay = h.CabinFeePerDay,
-                AdmitDate = DateDisplay.Format(h.AdmitDate),
-                ReleaseDate = h.ReleaseDate is DateTime rd ? DateDisplay.Format(rd) : null,
-                Days = h.Days,
-                DateOfDeath = h.DateOfDeath is DateTime dd ? DateDisplay.Format(dd.Date) : null,
-                ReasonOfDeath = h.ReasonOfDeath,
-
-                Tests = testDtos,
-                TestCount = h.TestCount,
-                TestTotal = h.TestTotal,
-
-                CabinTotal = h.CabinTotal,
-                DoctorFee = h.DoctorFee,
-                OtherCharges = h.OtherCharges,
-                TotalBill = h.TotalBill,
-                PaidAmount = h.PaidAmount,
-                DueAmount = h.DueAmount
-            };
-        }
+            => await _reportRepository.GetDetailAsync(registryId, DateTime.Now)
+               ?? throw new NotFoundException($"Registry with id {registryId} was not found.");
 
         // ---------------------------------------------------------------
         // Filter validation
@@ -194,38 +104,6 @@ namespace HospitalManagement.Services
 
             add(field, $"{label} is not a valid date.");
             return null;
-        }
-
-        // ---------------------------------------------------------------
-        // Mapping
-        // ---------------------------------------------------------------
-        private static PatientReportRowDto ToRowDto(PatientReportRow r)
-        {
-            return new PatientReportRowDto
-            {
-                RegistryId = r.RegistryId,
-                RegistryCode = $"H{r.RegistryId:D4}",
-                PatientCode = $"P{r.PatientId:D4}",
-                PatientName = r.PatientName,
-                Age = r.Age,
-                Gender = Enum.IsDefined(typeof(Gender), r.Gender) ? ((Gender)r.Gender).ToString() : string.Empty,
-                Diagnosis = r.Diagnosis,
-                DoctorDisplay = string.IsNullOrWhiteSpace(r.DoctorSpecialization)
-                    ? r.DoctorName
-                    : $"{r.DoctorName} ({r.DoctorSpecialization})",
-                CabinNo = r.CabinNo,
-                AdmitDate = DateDisplay.Format(r.AdmitDate),
-                ReleaseDate = r.ReleaseDate is DateTime rd ? DateDisplay.Format(rd) : null,
-                Status = r.Status,
-                StatusText = Enum.IsDefined(typeof(RegistryStatus), r.Status)
-                    ? ((RegistryStatus)r.Status).ToString()
-                    : "Unknown",
-                TestCount = r.TestCount,
-                TestTotal = r.TestTotal,
-                TotalBill = r.TotalBill,
-                PaidAmount = r.PaidAmount,
-                DueAmount = r.DueAmount
-            };
         }
     }
 }

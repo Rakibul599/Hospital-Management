@@ -7,6 +7,7 @@
     "use strict";
 
     const $page = $("#detailPage");
+    const GET_DETAIL_URL = "/PatientReport/GetDetail";
     const registryId = $page.data("registryId");
 
     const STATUS_BADGE = {
@@ -108,7 +109,7 @@
 
     fill({ generated: new Date().toLocaleString("en-GB") });
 
-    $.ajax({ url: `/api/patient-report/${encodeURIComponent(registryId)}`, method: "GET", dataType: "json" })
+    $.ajax({ url: `${GET_DETAIL_URL}/${encodeURIComponent(registryId)}`, method: "GET", dataType: "json" })
         .done(function (res) {
             render(res.data || {});
         })

@@ -37,18 +37,18 @@ namespace HospitalManagement.Controllers
             return View();
         }
 
-        // ---------- API ----------
+        // ---------- JSON endpoints (default route: /PatientReport/{action}/{id?}) ----------
 
-        // GET api/patient-report?fromDate=2026-12-01&toDate=2026-12-31&status=10&payment=2
-        [HttpGet("api/patient-report")]
+        // GET /PatientReport/GetReport?fromDate=2026-12-01&toDate=2026-12-31&status=10&payment=20
+        [HttpGet]
         public async Task<IActionResult> GetReport([FromQuery] PatientReportFilterDto filter)
         {
             var report = await _reportService.GetReportAsync(filter);
             return Json(ApiResponse<PatientReportDto>.Ok(report));
         }
 
-        // GET api/patient-report/5  (full report of one registry)
-        [HttpGet("api/patient-report/{id:long}")]
+        // GET /PatientReport/GetDetail/5  (full report of one registry)
+        [HttpGet]
         public async Task<IActionResult> GetDetail(long id)
         {
             var detail = await _reportService.GetDetailAsync(id);

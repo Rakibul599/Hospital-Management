@@ -1,22 +1,28 @@
 using System.Data;
 using HospitalManagement.Data;
-using HospitalManagement.Models.Entities;
+using HospitalManagement.Models.DTOs;
+using HospitalManagement.Models.Enums;
+using HospitalManagement.Services;
 using Microsoft.Data.SqlClient;
 
 namespace HospitalManagement.Repositories
 {
     public interface IPatientReportRepository
     {
-
-        Task<(IEnumerable<PatientReportRow> Rows, PatientReportTotals Totals)> GetReportAsync(
+        /// <summary>Report rows + summary cards + grand total. Bill and totals are calculated in SQL.</summary>
+        Task<PatientReportDto> GetReportAsync(
             DateTime? fromDate, DateTime? toDate, int? status, bool? hasDue,
             DateTime now, int admittedStatus, int deceasedStatus);
 
-
-        Task<(PatientDetailRow? Header, IEnumerable<MedicalTest> Tests)> GetDetailAsync(long registryId, DateTime now);
+        /// <summary>Full report of one registry (Details page), or null if it does not exist.</summary>
+        Task<PatientDetailDto?> GetDetailAsync(long registryId, DateTime now);
     }
 
-
+    /// <summary>
+    /// Patient Report data access using raw, parameterized SQL (ADO.NET).
+    /// Rows are read straight into DTOs with LINQ (no loop written here);
+    /// ToList() reads every row before the reader is closed.
+    /// </summary>
     public class PatientReportRepository : IPatientReportRepository
     {
         // Filtered admissions with their bill. Used by both statements below.
@@ -77,16 +83,16 @@ namespace HospitalManagement.Repositories
             _connectionFactory = connectionFactory;
         }
 
-        public async Task<(IEnumerable<PatientReportRow> Rows, PatientReportTotals Totals)> GetReportAsync(
+        public async Task<PatientReportDto> GetReportAsync(
             DateTime? fromDate, DateTime? toDate, int? status, bool? hasDue,
             DateTime now, int admittedStatus, int deceasedStatus)
         {
-            // Two result sets in one round trip: 1) the rows, 2) summary + grand total
+            // Two result sets in one round trip: 1) the rows (only the columns the table shows),
+            // 2) summary cards + grand total
             const string sql = ReportCte + @"
                 SELECT  RegistryId, PatientId, PatientName, Age, Gender, Diagnosis,
                         DoctorName, DoctorSpecialization, CabinNo, AdmitDate, ReleaseDate,
-                        Status, CabinFeePerDay, DoctorFee, OtherCharges, PaidAmount,
-                        TestCount, TestTotal, TotalBill, DueAmount
+                        Status, TestCount, TestTotal, TotalBill, PaidAmount, DueAmount
                 FROM    Report" + PaymentWhere + @"
                 ORDER BY RegistryId;
 " + ReportCte + @"
@@ -101,9 +107,6 @@ namespace HospitalManagement.Repositories
                         ISNULL(SUM(DueAmount), 0)                                   AS Due
                 FROM    Report" + PaymentWhere + ";";
 
-            var rows = new List<PatientReportRow>();
-            var totals = new PatientReportTotals();
-
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
 
@@ -116,22 +119,41 @@ namespace HospitalManagement.Repositories
             command.Parameters.Add("@DeceasedStatus", SqlDbType.Int).Value = deceasedStatus;
 
             await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
+
+            var report = new PatientReportDto
             {
-                rows.Add(MapRow(reader));
-            }
+                Rows = reader.Cast<IDataRecord>().Select(MapRow).ToList()
+            };
 
             if (await reader.NextResultAsync() && await reader.ReadAsync())
             {
-                totals = MapTotals(reader);
+                report.Summary = new PatientReportSummaryDto
+                {
+                    TotalPatients = reader.GetInt32(reader.GetOrdinal("TotalPatients")),
+                    CurrentlyAdmitted = reader.GetInt32(reader.GetOrdinal("CurrentlyAdmitted")),
+                    Deceased = reader.GetInt32(reader.GetOrdinal("Deceased")),
+                    TotalBilled = reader.GetDecimal(reader.GetOrdinal("TotalBill")),
+                    TotalPaid = reader.GetDecimal(reader.GetOrdinal("Paid")),
+                    TotalDue = reader.GetDecimal(reader.GetOrdinal("Due"))
+                };
+
+                report.GrandTotal = new PatientReportTotalDto
+                {
+                    Records = reader.GetInt32(reader.GetOrdinal("Records")),
+                    Tests = reader.GetInt32(reader.GetOrdinal("Tests")),
+                    TestTotal = reader.GetDecimal(reader.GetOrdinal("TestTotal")),
+                    TotalBill = reader.GetDecimal(reader.GetOrdinal("TotalBill")),
+                    Paid = reader.GetDecimal(reader.GetOrdinal("Paid")),
+                    Due = reader.GetDecimal(reader.GetOrdinal("Due"))
+                };
             }
 
-            return (rows, totals);
+            return report;
         }
 
-        public async Task<(PatientDetailRow? Header, IEnumerable<MedicalTest> Tests)> GetDetailAsync(long registryId, DateTime now)
+        public async Task<PatientDetailDto?> GetDetailAsync(long registryId, DateTime now)
         {
-            // Two result sets: 1) the registry with its bill, 2) its medical tests
+            // Two result sets: 1) the registry with its bill, 2) its medical tests (shown columns only)
             const string sql = @"
                 SELECT  r.Id            AS RegistryId,
                         r.PatientId,
@@ -176,15 +198,11 @@ namespace HospitalManagement.Repositories
                         CROSS APPLY (SELECT ct.CabinTotal + r.DoctorFee + r.OtherCharges + ISNULL(t.TestTotal, 0) AS TotalBill) tb
                 WHERE   r.Id = @RegistryId;
 
-                SELECT  m.Id, m.RegistryId, m.TestId, m.TestDate, m.TestAmount, m.ResultRemarks,
-                        m.CreationTime, m.ModificationTime, c.TestName
+                SELECT  m.Id, c.TestName, m.TestDate, m.ResultRemarks, m.TestAmount
                 FROM    dbo.MedicalTests m
                         INNER JOIN dbo.TestCatalog c ON c.Id = m.TestId
                 WHERE   m.RegistryId = @RegistryId
                 ORDER BY m.TestDate, m.Id;";
-
-            PatientDetailRow? header = null;
-            var tests = new List<MedicalTest>();
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);
@@ -193,125 +211,136 @@ namespace HospitalManagement.Repositories
             command.Parameters.Add("@Now", SqlDbType.DateTime).Value = now;
 
             await using var reader = await command.ExecuteReaderAsync();
-            if (await reader.ReadAsync())
-            {
-                header = MapDetail(reader);
-            }
+            if (!await reader.ReadAsync())
+                return null;
+
+            var detail = MapDetail(reader);
 
             if (await reader.NextResultAsync())
             {
-                while (await reader.ReadAsync())
-                {
-                    tests.Add(MapTest(reader));
-                }
+                detail.Tests = reader.Cast<IDataRecord>()
+                                     .Select(r => new PatientDetailTestDto
+                                     {
+                                         TestCode = $"T{r.GetInt64(0):D4}",
+                                         TestName = r.GetString(1),
+                                         TestDate = DateDisplay.Format(r.GetDateTime(2)),
+                                         ResultRemarks = r.IsDBNull(3) ? null : r.GetString(3),
+                                         TestAmount = r.GetDecimal(4)
+                                     })
+                                     .ToList();
             }
 
-            return (header, tests);
+            return detail;
         }
 
-        private static string? GetNullableString(SqlDataReader reader, string column)
+        // ---------------------------------------------------------------
+        // Mapping: row → DTO (display values: H0001, P0001, "Male", "B+", "20 Dec 2026")
+        // ---------------------------------------------------------------
+        private static PatientReportRowDto MapRow(IDataRecord reader)
+        {
+            var registryId = reader.GetInt64(reader.GetOrdinal("RegistryId"));
+            var status = reader.GetInt32(reader.GetOrdinal("Status"));
+
+            return new PatientReportRowDto
+            {
+                RegistryId = registryId,
+                RegistryCode = $"H{registryId:D4}",
+                PatientCode = $"P{reader.GetInt64(reader.GetOrdinal("PatientId")):D4}",
+                PatientName = reader.GetString(reader.GetOrdinal("PatientName")),
+                Age = reader.GetInt32(reader.GetOrdinal("Age")),
+                Gender = GenderText(reader.GetInt32(reader.GetOrdinal("Gender"))),
+                Diagnosis = reader.GetString(reader.GetOrdinal("Diagnosis")),
+                DoctorDisplay = DoctorDisplay(reader),
+                CabinNo = reader.GetString(reader.GetOrdinal("CabinNo")),
+                AdmitDate = DateDisplay.Format(reader.GetDateTime(reader.GetOrdinal("AdmitDate"))),
+                ReleaseDate = FormatNullableDate(reader, "ReleaseDate"),
+                Status = status,
+                StatusText = StatusText(status),
+                TestCount = reader.GetInt32(reader.GetOrdinal("TestCount")),
+                TestTotal = reader.GetDecimal(reader.GetOrdinal("TestTotal")),
+                TotalBill = reader.GetDecimal(reader.GetOrdinal("TotalBill")),
+                PaidAmount = reader.GetDecimal(reader.GetOrdinal("PaidAmount")),
+                DueAmount = reader.GetDecimal(reader.GetOrdinal("DueAmount"))
+            };
+        }
+
+        private static PatientDetailDto MapDetail(IDataRecord reader)
+        {
+            var registryId = reader.GetInt64(reader.GetOrdinal("RegistryId"));
+            var status = reader.GetInt32(reader.GetOrdinal("Status"));
+            var bloodGroup = GetNullableInt(reader, "BloodGroup");
+            var deathOrdinal = reader.GetOrdinal("DateOfDeath");
+
+            return new PatientDetailDto
+            {
+                RegistryId = registryId,
+                RegistryCode = $"H{registryId:D4}",
+                Status = status,
+                StatusText = StatusText(status),
+
+                PatientCode = $"P{reader.GetInt64(reader.GetOrdinal("PatientId")):D4}",
+                PatientName = reader.GetString(reader.GetOrdinal("PatientName")),
+                Age = reader.GetInt32(reader.GetOrdinal("Age")),
+                Gender = GenderText(reader.GetInt32(reader.GetOrdinal("Gender"))),
+                BloodGroup = bloodGroup is int bg && Enum.IsDefined(typeof(BloodGroup), bg)
+                    ? ((BloodGroup)bg).ToDisplay()
+                    : null,
+                Phone = GetNullableString(reader, "Phone"),
+                Address = GetNullableString(reader, "Address"),
+                EmergencyContract = GetNullableString(reader, "EmergencyContract"),
+
+                Diagnosis = reader.GetString(reader.GetOrdinal("Diagnosis")),
+                DoctorDisplay = DoctorDisplay(reader),
+                CabinNo = reader.GetString(reader.GetOrdinal("CabinNo")),
+                CabinFeePerDay = reader.GetDecimal(reader.GetOrdinal("CabinFeePerDay")),
+                AdmitDate = DateDisplay.Format(reader.GetDateTime(reader.GetOrdinal("AdmitDate"))),
+                ReleaseDate = FormatNullableDate(reader, "ReleaseDate"),
+                Days = reader.GetInt32(reader.GetOrdinal("Days")),
+                DateOfDeath = reader.IsDBNull(deathOrdinal) ? null : DateDisplay.Format(reader.GetDateTime(deathOrdinal).Date),
+                ReasonOfDeath = GetNullableString(reader, "ReasonOfDeath"),
+
+                TestCount = reader.GetInt32(reader.GetOrdinal("TestCount")),
+                TestTotal = reader.GetDecimal(reader.GetOrdinal("TestTotal")),
+
+                CabinTotal = reader.GetDecimal(reader.GetOrdinal("CabinTotal")),
+                DoctorFee = reader.GetDecimal(reader.GetOrdinal("DoctorFee")),
+                OtherCharges = reader.GetDecimal(reader.GetOrdinal("OtherCharges")),
+                TotalBill = reader.GetDecimal(reader.GetOrdinal("TotalBill")),
+                PaidAmount = reader.GetDecimal(reader.GetOrdinal("PaidAmount")),
+                DueAmount = reader.GetDecimal(reader.GetOrdinal("DueAmount"))
+            };
+        }
+
+        // "Dr. M. Rahman (Cardiology)", or just the name when there is no specialization
+        private static string DoctorDisplay(IDataRecord reader)
+        {
+            var name = reader.GetString(reader.GetOrdinal("DoctorName"));
+            var spec = GetNullableString(reader, "DoctorSpecialization");
+            return string.IsNullOrWhiteSpace(spec) ? name : $"{name} ({spec})";
+        }
+
+        private static string GenderText(int gender) =>
+            Enum.IsDefined(typeof(Gender), gender) ? ((Gender)gender).ToString() : string.Empty;
+
+        private static string StatusText(int status) =>
+            Enum.IsDefined(typeof(RegistryStatus), status) ? ((RegistryStatus)status).ToString() : "Unknown";
+
+        private static string? FormatNullableDate(IDataRecord reader, string column)
+        {
+            var ordinal = reader.GetOrdinal(column);
+            return reader.IsDBNull(ordinal) ? null : DateDisplay.Format(reader.GetDateTime(ordinal));
+        }
+
+        private static int? GetNullableInt(IDataRecord reader, string column)
+        {
+            var ordinal = reader.GetOrdinal(column);
+            return reader.IsDBNull(ordinal) ? null : reader.GetInt32(ordinal);
+        }
+
+        private static string? GetNullableString(IDataRecord reader, string column)
         {
             var ordinal = reader.GetOrdinal(column);
             return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
         }
-
-        private static DateTime? GetNullableDateTime(SqlDataReader reader, string column)
-        {
-            var ordinal = reader.GetOrdinal(column);
-            return reader.IsDBNull(ordinal) ? null : reader.GetDateTime(ordinal);
-        }
-
-        private static PatientDetailRow MapDetail(SqlDataReader reader)
-        {
-            var bloodOrdinal = reader.GetOrdinal("BloodGroup");
-
-            return new PatientDetailRow
-            {
-                RegistryId = reader.GetInt64(reader.GetOrdinal("RegistryId")),
-                PatientId = reader.GetInt64(reader.GetOrdinal("PatientId")),
-                PatientName = reader.GetString(reader.GetOrdinal("PatientName")),
-                Age = reader.GetInt32(reader.GetOrdinal("Age")),
-                Gender = reader.GetInt32(reader.GetOrdinal("Gender")),
-                BloodGroup = reader.IsDBNull(bloodOrdinal) ? null : reader.GetInt32(bloodOrdinal),
-                Phone = GetNullableString(reader, "Phone"),
-                Address = GetNullableString(reader, "Address"),
-                EmergencyContract = GetNullableString(reader, "EmergencyContract"),
-                Diagnosis = reader.GetString(reader.GetOrdinal("Diagnosis")),
-                DoctorName = reader.GetString(reader.GetOrdinal("DoctorName")),
-                DoctorSpecialization = GetNullableString(reader, "DoctorSpecialization"),
-                CabinNo = reader.GetString(reader.GetOrdinal("CabinNo")),
-                CabinFeePerDay = reader.GetDecimal(reader.GetOrdinal("CabinFeePerDay")),
-                DoctorFee = reader.GetDecimal(reader.GetOrdinal("DoctorFee")),
-                OtherCharges = reader.GetDecimal(reader.GetOrdinal("OtherCharges")),
-                PaidAmount = reader.GetDecimal(reader.GetOrdinal("PaidAmount")),
-                AdmitDate = reader.GetDateTime(reader.GetOrdinal("AdmitDate")),
-                ReleaseDate = GetNullableDateTime(reader, "ReleaseDate"),
-                Status = reader.GetInt32(reader.GetOrdinal("Status")),
-                DateOfDeath = GetNullableDateTime(reader, "DateOfDeath"),
-                ReasonOfDeath = GetNullableString(reader, "ReasonOfDeath"),
-                Days = reader.GetInt32(reader.GetOrdinal("Days")),
-                TestCount = reader.GetInt32(reader.GetOrdinal("TestCount")),
-                TestTotal = reader.GetDecimal(reader.GetOrdinal("TestTotal")),
-                CabinTotal = reader.GetDecimal(reader.GetOrdinal("CabinTotal")),
-                TotalBill = reader.GetDecimal(reader.GetOrdinal("TotalBill")),
-                DueAmount = reader.GetDecimal(reader.GetOrdinal("DueAmount"))
-            };
-        }
-
-        private static MedicalTest MapTest(SqlDataReader reader) => new()
-        {
-            Id = reader.GetInt64(reader.GetOrdinal("Id")),
-            RegistryId = reader.GetInt64(reader.GetOrdinal("RegistryId")),
-            TestId = reader.GetInt32(reader.GetOrdinal("TestId")),
-            TestDate = reader.GetDateTime(reader.GetOrdinal("TestDate")),
-            TestAmount = reader.GetDecimal(reader.GetOrdinal("TestAmount")),
-            ResultRemarks = GetNullableString(reader, "ResultRemarks"),
-            CreationTime = reader.GetDateTime(reader.GetOrdinal("CreationTime")),
-            ModificationTime = GetNullableDateTime(reader, "ModificationTime"),
-            TestName = reader.GetString(reader.GetOrdinal("TestName"))
-        };
-
-        private static PatientReportRow MapRow(SqlDataReader reader)
-        {
-            var specOrdinal = reader.GetOrdinal("DoctorSpecialization");
-            var releaseOrdinal = reader.GetOrdinal("ReleaseDate");
-
-            return new PatientReportRow
-            {
-                RegistryId = reader.GetInt64(reader.GetOrdinal("RegistryId")),
-                PatientId = reader.GetInt64(reader.GetOrdinal("PatientId")),
-                PatientName = reader.GetString(reader.GetOrdinal("PatientName")),
-                Age = reader.GetInt32(reader.GetOrdinal("Age")),
-                Gender = reader.GetInt32(reader.GetOrdinal("Gender")),
-                Diagnosis = reader.GetString(reader.GetOrdinal("Diagnosis")),
-                DoctorName = reader.GetString(reader.GetOrdinal("DoctorName")),
-                DoctorSpecialization = reader.IsDBNull(specOrdinal) ? null : reader.GetString(specOrdinal),
-                CabinNo = reader.GetString(reader.GetOrdinal("CabinNo")),
-                AdmitDate = reader.GetDateTime(reader.GetOrdinal("AdmitDate")),
-                ReleaseDate = reader.IsDBNull(releaseOrdinal) ? null : reader.GetDateTime(releaseOrdinal),
-                Status = reader.GetInt32(reader.GetOrdinal("Status")),
-                CabinFeePerDay = reader.GetDecimal(reader.GetOrdinal("CabinFeePerDay")),
-                DoctorFee = reader.GetDecimal(reader.GetOrdinal("DoctorFee")),
-                OtherCharges = reader.GetDecimal(reader.GetOrdinal("OtherCharges")),
-                PaidAmount = reader.GetDecimal(reader.GetOrdinal("PaidAmount")),
-                TestCount = reader.GetInt32(reader.GetOrdinal("TestCount")),
-                TestTotal = reader.GetDecimal(reader.GetOrdinal("TestTotal")),
-                TotalBill = reader.GetDecimal(reader.GetOrdinal("TotalBill")),
-                DueAmount = reader.GetDecimal(reader.GetOrdinal("DueAmount"))
-            };
-        }
-
-        private static PatientReportTotals MapTotals(SqlDataReader reader) => new()
-        {
-            Records = reader.GetInt32(reader.GetOrdinal("Records")),
-            TotalPatients = reader.GetInt32(reader.GetOrdinal("TotalPatients")),
-            CurrentlyAdmitted = reader.GetInt32(reader.GetOrdinal("CurrentlyAdmitted")),
-            Deceased = reader.GetInt32(reader.GetOrdinal("Deceased")),
-            Tests = reader.GetInt32(reader.GetOrdinal("Tests")),
-            TestTotal = reader.GetDecimal(reader.GetOrdinal("TestTotal")),
-            TotalBill = reader.GetDecimal(reader.GetOrdinal("TotalBill")),
-            Paid = reader.GetDecimal(reader.GetOrdinal("Paid")),
-            Due = reader.GetDecimal(reader.GetOrdinal("Due"))
-        };
     }
 }

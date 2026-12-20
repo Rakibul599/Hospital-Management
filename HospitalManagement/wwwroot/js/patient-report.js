@@ -6,7 +6,7 @@
 (function ($) {
     "use strict";
 
-    const API_URL = "/api/patient-report";
+    const GET_REPORT_URL = "/PatientReport/GetReport";
     const COLSPAN = 17;
     const FOOT_LABEL_COLSPAN = 11;   // columns before "Tests"
 
@@ -39,7 +39,7 @@
         clearErrors();
         $btnView.prop("disabled", true).text("Loading...");
 
-        $.ajax({ url: API_URL, method: "GET", dataType: "json", data: readFilter() })
+        $.ajax({ url: GET_REPORT_URL, method: "GET", dataType: "json", data: readFilter() })
             .done(function (res) {
                 const report = res.data || {};
                 renderSummary(report.summary || {});
