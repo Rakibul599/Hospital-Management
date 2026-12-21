@@ -13,83 +13,88 @@
     const $form = $("#patientForm");
     const $btnSave = $("#btnSavePatient");
     const $alert = $("#formAlert");
-    const $tableBody = $("#patientTableBody");
-    const $pager = $("#patientPager");
 
     // A page past the end is moved to the last page by the server
     const LAST_PAGE = 2147483647;
-    let currentPage = 1;
 
-    // ---------- Patient list ----------
-    function loadPatients(page, highlightLastRow) {
-        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json", data: { page: page || 1 } })
-            .done(function (res) {
-                const data = res.data || { items: [], page: 1, pageSize: 10, totalCount: 0, totalPages: 1 };
-                currentPage = data.page;
-                const items = data.items || [];
-                const highlightId = highlightLastRow && items.length ? items[items.length - 1].id : null;
-                renderPatients(items, highlightId);
-                renderPager(data);
+    let goToLastPage = false;   // set after a save: show the last page (new patient is the last row)
+    let fixingPage = false;     // a follow-up draw to the page the server actually used
+    let highlightId = null;     // patient row to flash
+
+    // ---------- Patient list (DataTables, paged on the server) ----------
+    // The page size selector (10/25/50/100), search box and pager are DataTables';
+    // each change asks GetAll for just that one page.
+    const table = hm.dataTable("#patientTable", {
+        serverSide: true,
+        ordering: false,        // the server always orders by Id
+        searchDelay: 400,
+        ajax: function (request, callback) {
+            const shownPage = Math.floor(request.start / request.length) + 1;
+            const flashNewest = goToLastPage;
+            const isFollowUp = fixingPage;
+            goToLastPage = false;
+            fixingPage = false;
+            if (!flashNewest && !isFollowUp) highlightId = null;
+
+            $.ajax({
+                url: GET_ALL_URL,
+                method: "GET",
+                dataType: "json",
+                data: {
+                    page: flashNewest ? LAST_PAGE : shownPage,
+                    pageSize: request.length,
+                    search: request.search.value
+                }
             })
-            .fail(function (xhr) {
-                const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load patients.";
-                $tableBody.html(
-                    `<tr><td colspan="8" class="text-center text-danger py-4">${hm.escapeHtml(msg)}</td></tr>`
-                );
-                $pager.empty();
-            });
-    }
+                .done(function (res) {
+                    const data = res.data || { items: [], page: 1, totalCount: 0, allCount: 0 };
+                    const items = data.items || [];
+                    if (flashNewest && items.length) highlightId = items[items.length - 1].id;
 
-    // "Showing 11–20 of 35"  « Prev 1 2 3 Next »
-    function renderPager(data) {
-        if (data.totalCount === 0) {
-            $pager.empty();
-            return;
+                    callback({
+                        draw: request.draw,
+                        recordsTotal: data.allCount,
+                        recordsFiltered: data.totalCount,
+                        data: items
+                    });
+
+                    // The server moved us (last page after a save, or a page past the end):
+                    // move the pager there too so "Showing x to y" matches the rows
+                    if (data.page !== shownPage && !isFollowUp) {
+                        fixingPage = true;
+                        setTimeout(function () { table.page(data.page - 1).draw("page"); });
+                    }
+                })
+                .fail(function (xhr) {
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load patients.";
+                    callback({ draw: request.draw, recordsTotal: 0, recordsFiltered: 0, data: [] });
+                    hm.dtShowError(table, msg);
+                });
+        },
+        columns: [
+            { data: "patientCode", render: hm.dtText },
+            { data: "fullName", render: hm.dtText },
+            { data: "age", render: hm.dtText, className: "text-end" },
+            { data: "gender", render: hm.dtText },
+            { data: "bloodGroup", render: hm.dtText },
+            { data: "phone", render: hm.dtText, type: "string" },   // digits, but not a number
+            { data: "address", render: hm.dtText },
+            { data: "emergencyContract", render: hm.dtText, type: "string" }
+        ],
+        createdRow: function (tr, p) {
+            if (p.id === highlightId) $(tr).addClass("hm-row-new");
+        },
+        language: {
+            emptyTable: "No patients found.",
+            zeroRecords: "No matching patients found.",
+            loadingRecords: "Loading..."
         }
-
-        const from = (data.page - 1) * data.pageSize + 1;
-        const to = from + data.items.length - 1;
-        const btn = (label, page, disabled, active) =>
-            `<button type="button" class="hm-page-btn${active ? " active" : ""}" data-page="${page}"${disabled ? " disabled" : ""}>${label}</button>`;
-
-        let buttons = btn("&laquo; Prev", data.page - 1, data.page === 1, false);
-        for (let i = 1; i <= data.totalPages; i++) {
-            buttons += btn(i, i, false, i === data.page);
-        }
-        buttons += btn("Next &raquo;", data.page + 1, data.page === data.totalPages, false);
-
-        $pager.html(
-            `<span class="hm-pager-info">Showing ${from}&ndash;${to} of ${data.totalCount}</span>
-             <div class="hm-pager-buttons">${buttons}</div>`
-        );
-    }
-
-    $pager.on("click", ".hm-page-btn:not([disabled]):not(.active)", function () {
-        loadPatients(parseInt($(this).data("page"), 10));
     });
 
-    function renderPatients(patients, highlightId) {
-        if (patients.length === 0) {
-            $tableBody.html('<tr><td colspan="8" class="text-center text-muted py-4">No patients found.</td></tr>');
-            return;
-        }
-
-        const e = hm.escapeHtml;
-        const rows = patients.map(function (p) {
-            const rowClass = p.id === highlightId ? ' class="hm-row-new"' : "";
-            return `<tr${rowClass}>
-                <td>${e(p.patientCode)}</td>
-                <td>${e(p.fullName)}</td>
-                <td class="text-end">${e(p.age)}</td>
-                <td>${e(p.gender)}</td>
-                <td>${e(p.bloodGroup)}</td>
-                <td>${e(p.phone)}</td>
-                <td>${e(p.address)}</td>
-                <td>${e(p.emergencyContract)}</td>
-            </tr>`;
-        });
-
-        $tableBody.html(rows.join(""));
+    // After a save: reload and show the last page with the new patient flashed
+    function showNewestPatient() {
+        goToLastPage = true;
+        table.ajax.reload(null, false);
     }
 
     // ---------- Form helpers ----------
@@ -155,7 +160,7 @@
                 $form[0].reset();
                 showAlert(res.message || "Patient saved successfully.", "success");
                 // New patient is the last row (ORDER BY Id), so jump to the last page
-                loadPatients(LAST_PAGE, true);
+                showNewestPatient();
                 $("#fullName").trigger("focus");
             })
             .fail(function (xhr) {
@@ -177,5 +182,5 @@
         $form.find(`[data-error-for="${this.id}"]`).text("");
     });
 
-    loadPatients(1);
+    // The first load is done by the DataTable itself (ajax option above)
 })(jQuery);

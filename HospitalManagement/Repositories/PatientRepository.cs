@@ -10,7 +10,7 @@ namespace HospitalManagement.Repositories
     public interface IPatientRepository
     {
         Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync();
-        Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize);
+        Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search);
         Task<Patient?> GetByIdAsync(long id);
         Task InsertAsync(Patient patient);
     }
@@ -69,21 +69,36 @@ namespace HospitalManagement.Repositories
         /// <summary>
         /// One page of the Patient List (OFFSET/FETCH). A page past the end is
         /// moved back to the last page in SQL, so "load last page" works too.
-        /// Result set 1: TotalCount + the page actually used. Result set 2: the rows.
+        /// Result set 1: TotalCount (matching rows) + the page actually used +
+        /// AllCount (every patient). Result set 2: the rows.
+        /// search (optional) matches code (P0001), name, phone, address or emergency contact.
         /// </summary>
-        public async Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize)
+        public async Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search)
         {
             const string sql = @"
-                DECLARE @Total INT = (SELECT COUNT(*) FROM dbo.Patient);
+                DECLARE @Matching TABLE (Id BIGINT PRIMARY KEY);
+                INSERT INTO @Matching (Id)
+                SELECT Id
+                FROM   dbo.Patient
+                WHERE  @Search IS NULL
+                   OR  'P' + FORMAT(Id, '0000') LIKE @Search
+                   OR  FullName LIKE @Search
+                   OR  Phone LIKE @Search
+                   OR  Address LIKE @Search
+                   OR  EmergencyContract LIKE @Search;
+
+                DECLARE @Total INT = (SELECT COUNT(*) FROM @Matching);
                 DECLARE @LastPage INT = CASE WHEN @Total = 0 THEN 1
                                              ELSE (@Total + @PageSize - 1) / @PageSize END;
                 IF @Page > @LastPage SET @Page = @LastPage;
 
-                SELECT @Total AS TotalCount, @Page AS Page;
+                SELECT @Total AS TotalCount, @Page AS Page,
+                       (SELECT COUNT(*) FROM dbo.Patient) AS AllCount;
 
-                SELECT Id, FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract
-                FROM   dbo.Patient
-                ORDER BY Id
+                SELECT p.Id, p.FullName, p.Age, p.Gender, p.BloodGroup, p.Phone, p.Address, p.EmergencyContract
+                FROM   dbo.Patient p
+                JOIN   @Matching m ON m.Id = p.Id
+                ORDER BY p.Id
                 OFFSET (@Page - 1) * @PageSize ROWS
                 FETCH NEXT @PageSize ROWS ONLY;";
 
@@ -91,6 +106,11 @@ namespace HospitalManagement.Repositories
             await using var command = new SqlCommand(sql, connection);
             command.Parameters.Add("@Page", SqlDbType.Int).Value = page;
             command.Parameters.Add("@PageSize", SqlDbType.Int).Value = pageSize;
+            // "%text%" with LIKE wildcards in the text escaped ([, %, _ are literal)
+            command.Parameters.Add("@Search", SqlDbType.NVarChar, 102).Value =
+                string.IsNullOrEmpty(search)
+                    ? DBNull.Value
+                    : "%" + search.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
 
             await using var reader = await command.ExecuteReaderAsync();
 
@@ -99,7 +119,8 @@ namespace HospitalManagement.Repositories
             {
                 TotalCount = reader.GetInt32(0),
                 Page = reader.GetInt32(1),
-                PageSize = pageSize
+                PageSize = pageSize,
+                AllCount = reader.GetInt32(2)
             };
 
             await reader.NextResultAsync();
@@ -126,9 +147,9 @@ namespace HospitalManagement.Repositories
                 INSERT INTO dbo.Patient
                     (FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract, CreationTime, ModificationTime)
                 VALUES
-                    (@FullName, @Age, @Gender, @BloodGroup, @Phone, @Address, @EmergencyContract, GETDATE(), GETDATE());
+                    (@FullName, @Age, @Gender, @BloodGroup, @Phone, @Address, @EmergencyContract, GETDATE(), GETDATE())";
 
-                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);
+               
 
             await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
             await using var command = new SqlCommand(sql, connection);

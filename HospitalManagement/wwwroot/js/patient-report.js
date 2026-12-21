@@ -7,13 +7,11 @@
     "use strict";
 
     const GET_REPORT_URL = "/PatientReport/GetReport";
-    const COLSPAN = 17;
     const FOOT_LABEL_COLSPAN = 11;   // columns before "Tests"
 
     const $form = $("#reportFilterForm");
     const $btnView = $("#btnView");
     const $alert = $("#reportAlert");
-    const $tableBody = $("#reportTableBody");
     const $tableFoot = $("#reportTableFoot");
 
     const STATUS_BADGE = {
@@ -35,18 +33,23 @@
         };
     }
 
-    function loadReport() {
+    // Called by the DataTable on start and on every "View" (table.ajax.reload)
+    function fetchReport(_request, callback) {
         clearErrors();
         $btnView.prop("disabled", true).text("Loading...");
 
         $.ajax({ url: GET_REPORT_URL, method: "GET", dataType: "json", data: readFilter() })
             .done(function (res) {
                 const report = res.data || {};
+                const rows = report.rows || [];
                 renderSummary(report.summary || {});
-                renderRows(report.rows || []);
-                renderGrandTotal(report.grandTotal || {}, (report.rows || []).length);
+                renderGrandTotal(report.grandTotal || {}, rows.length);
+                callback({ data: rows });
             })
             .fail(function (xhr) {
+                // Keep the rows already shown; only show what went wrong
+                callback({ data: table.rows().data().toArray() });
+
                 const res = xhr.responseJSON;
                 if (xhr.status === 400 && res && res.errors) {
                     showFieldErrors(res.errors);
@@ -69,39 +72,49 @@
         $("#statDue").text(money(s.totalDue ?? 0));
     }
 
-    function renderRows(rows) {
-        if (rows.length === 0) {
-            $tableBody.html(`<tr><td colspan="${COLSPAN}" class="text-center text-muted py-4">No records found.</td></tr>`);
-            return;
-        }
-
-        const html = rows.map(function (r) {
-            const badgeClass = STATUS_BADGE[r.status] || "hm-badge-default";
-            const dueClass = r.dueAmount > 0 ? "hm-money-due" : "hm-money-zero";
-
-            return `<tr>
-                <td>${e(r.patientCode)}</td>
-                <td class="fw-bold">${e(r.patientName)}</td>
-                <td class="text-end">${e(r.age)}</td>
-                <td>${e(r.gender)}</td>
-                <td>${e(r.registryCode)}</td>
-                <td>${e(r.diagnosis)}</td>
-                <td>${e(r.doctorDisplay)}</td>
-                <td>${e(r.cabinNo)}</td>
-                <td>${e(r.admitDate)}</td>
-                <td>${e(r.releaseDate || "—")}</td>
-                <td><span class="hm-badge ${badgeClass}">${e(r.statusText)}</span></td>
-                <td class="text-end">${e(r.testCount)}</td>
-                <td class="text-end">${e(money(r.testTotal))}</td>
-                <td class="text-end">${e(money(r.totalBill))}</td>
-                <td class="text-end hm-money-paid">${e(money(r.paidAmount))}</td>
-                <td class="text-end ${dueClass}">${e(money(r.dueAmount))}</td>
-                <td><a class="btn hm-btn-details" href="/PatientReport/Details/${encodeURIComponent(r.registryId)}" target="_blank" rel="noopener">Details ↗</a></td>
-            </tr>`;
-        });
-
-        $tableBody.html(html.join(""));
-    }
+    // ---------- Report rows (DataTables: 10 rows per page, search, sort) ----------
+    // The grand total in <tfoot> stays the total of the whole filtered report.
+    const table = hm.dataTable("#reportTable", {
+        ajax: fetchReport,
+        columns: [
+            { data: "patientCode", render: hm.dtText },
+            { data: "patientName", render: hm.dtText, className: "fw-bold" },
+            { data: "age", render: hm.dtText, className: "text-end" },
+            { data: "gender", render: hm.dtText },
+            { data: "registryCode", render: hm.dtText },
+            { data: "diagnosis", render: hm.dtText },
+            { data: "doctorDisplay", render: hm.dtText },
+            { data: "cabinNo", render: hm.dtText },
+            { data: "admitDate", render: hm.dtText },
+            { data: "releaseDate", render: hm.dtRender(function (v) { return e(v || "—"); }) },
+            {
+                data: "statusText",
+                render: hm.dtRender(function (v, r) {
+                    const badgeClass = STATUS_BADGE[r.status] || "hm-badge-default";
+                    return `<span class="hm-badge ${badgeClass}">${e(v)}</span>`;
+                })
+            },
+            { data: "testCount", render: hm.dtText, className: "text-end" },
+            { data: "testTotal", render: hm.dtMoney, className: "text-end" },
+            { data: "totalBill", render: hm.dtMoney, className: "text-end" },
+            { data: "paidAmount", render: hm.dtMoney, className: "text-end hm-money-paid" },
+            {
+                data: "dueAmount",
+                render: hm.dtMoney,
+                className: "text-end",
+                createdCell: function (td, v) { $(td).addClass(v > 0 ? "hm-money-due" : "hm-money-zero"); }
+            },
+            {
+                data: "registryId",
+                orderable: false,
+                searchable: false,
+                render: function (id) {
+                    return `<a class="btn hm-btn-details" href="/PatientReport/Details/${encodeURIComponent(id)}" target="_blank" rel="noopener">Details ↗</a>`;
+                }
+            }
+        ],
+        language: { emptyTable: "No records found.", loadingRecords: "Loading..." }
+    });
 
     function renderGrandTotal(t, rowCount) {
         if (rowCount === 0) {
@@ -146,7 +159,7 @@
     // ---------- Events ----------
     $form.on("submit", function (evt) {
         evt.preventDefault();
-        loadReport();
+        table.ajax.reload();   // new filter: back to page 1
     });
 
     $form.on("input change", ".is-invalid", function () {
@@ -154,5 +167,5 @@
         $form.find(`[data-error-for="${this.id}"]`).text("");
     });
 
-    loadReport();
+    // The first load is done by the DataTable itself (ajax option above)
 })(jQuery);

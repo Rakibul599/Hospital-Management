@@ -31,11 +31,12 @@ namespace HospitalManagement.Controllers
 
        
 
-        // GET /Patient/GetAll?page=1  -> 10 patients per page
+        // GET /Patient/GetAll?page=1&pageSize=25&search=rakib
+        // pageSize: 10, 25, 50 or 100 (chosen on the page); search is optional
         [HttpGet]
-        public async Task<IActionResult> GetAll(int page = 1)
+        public async Task<IActionResult> GetAll(int page = 1, int pageSize = 10, string? search = null)
         {
-            var result = await _patientService.GetPagedAsync(page);
+            var result = await _patientService.GetPagedAsync(page, pageSize, search);
             return Json(ApiResponse<PagedResult<PatientDto>>.Ok(result));
         }
 

@@ -77,35 +77,32 @@
         </div>
     </form>
 
-    <div class="hm-table-scroll">
-        <table class="table hm-table mb-0 text-nowrap">
-            <thead>
-                <tr>
-                    <th>Patient ID</th>
-                    <th>Name</th>
-                    <th class="text-end">Age</th>
-                    <th>Gender</th>
-                    <th>Registry ID</th>
-                    <th>Diagnosis</th>
-                    <th>Doctor</th>
-                    <th>Cabin</th>
-                    <th>Admit</th>
-                    <th>Release</th>
-                    <th>Status</th>
-                    <th class="text-end">Tests</th>
-                    <th class="text-end">Test Total</th>
-                    <th class="text-end">Total Bill</th>
-                    <th class="text-end">Paid</th>
-                    <th class="text-end">Due</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody id="reportTableBody">
-                <tr><td colspan="17" class="text-center text-muted py-4">Loading...</td></tr>
-            </tbody>
-            <tfoot id="reportTableFoot"></tfoot>
-        </table>
-    </div>
+    <!-- Paging, search and sort by DataTables (patient-report.js) -->
+    <table id="reportTable" class="table hm-table mb-0 text-nowrap w-100">
+        <thead>
+            <tr>
+                <th>Patient ID</th>
+                <th>Name</th>
+                <th class="text-end">Age</th>
+                <th>Gender</th>
+                <th>Registry ID</th>
+                <th>Diagnosis</th>
+                <th>Doctor</th>
+                <th>Cabin</th>
+                <th>Admit</th>
+                <th>Release</th>
+                <th>Status</th>
+                <th class="text-end">Tests</th>
+                <th class="text-end">Test Total</th>
+                <th class="text-end">Total Bill</th>
+                <th class="text-end">Paid</th>
+                <th class="text-end">Due</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody id="reportTableBody"></tbody>
+        <tfoot id="reportTableFoot"></tfoot>
+    </table>
 </section>
 
 @section Scripts {

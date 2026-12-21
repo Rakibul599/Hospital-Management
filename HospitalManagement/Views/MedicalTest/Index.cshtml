@@ -72,24 +72,21 @@
 <section class="hm-card">
     <h2 class="hm-card-title">Medical Test Records</h2>
 
-    <div class="hm-table-scroll">
-        <table class="table hm-table mb-0 text-nowrap">
-            <thead>
-                <tr>
-                    <th>Test ID</th>
-                    <th>Registry ID</th>
-                    <th>Patient</th>
-                    <th>Test Name</th>
-                    <th>Test Date</th>
-                    <th class="text-end">Amount</th>
-                    <th>Result / Remarks</th>
-                </tr>
-            </thead>
-            <tbody id="medicalTestTableBody">
-                <tr><td colspan="7" class="text-center text-muted py-4">Loading...</td></tr>
-            </tbody>
-        </table>
-    </div>
+    <!-- Paging, search and sort by DataTables (medical-test.js) -->
+    <table id="medicalTestTable" class="table hm-table mb-0 text-nowrap w-100">
+        <thead>
+            <tr>
+                <th>Test ID</th>
+                <th>Registry ID</th>
+                <th>Patient</th>
+                <th>Test Name</th>
+                <th>Test Date</th>
+                <th class="text-end">Amount</th>
+                <th>Result / Remarks</th>
+            </tr>
+        </thead>
+        <tbody id="medicalTestTableBody"></tbody>
+    </table>
 </section>
 
 @section Scripts {

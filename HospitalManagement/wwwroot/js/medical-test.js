@@ -8,50 +8,57 @@
 
     const GET_ALL_URL = "/MedicalTest/GetAll";
     const CREATE_URL = "/MedicalTest/Create";
-    const COLSPAN = 7;
 
     const $form = $("#medicalTestForm");
     const $btnSave = $("#btnSaveTest");
     const $alert = $("#formAlert");
-    const $tableBody = $("#medicalTestTableBody");
     const $testId = $("#testId");
     const $testAmount = $("#testAmount");
 
-    // ---------- Test records list ----------
-    function loadTests(highlightId) {
-        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
-            .done(function (res) {
-                renderTests(res.data || [], highlightId);
-            })
-            .fail(function (xhr) {
-                const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load medical tests.";
-                $tableBody.html(
-                    `<tr><td colspan="${COLSPAN}" class="text-center text-danger py-4">${hm.escapeHtml(msg)}</td></tr>`
-                );
-            });
-    }
+    // ---------- Test records list (DataTables: 10 rows per page, search, sort) ----------
+    // After a save the newest record (highest id, ORDER BY Id) is flashed and shown
+    let highlightNewest = false;
+    let highlightId = null;
 
-    function renderTests(rows, highlightId) {
-        if (rows.length === 0) {
-            $tableBody.html(`<tr><td colspan="${COLSPAN}" class="text-center text-muted py-4">No medical tests found.</td></tr>`);
-            return;
-        }
+    const table = hm.dataTable("#medicalTestTable", {
+        // Rows come from GetAll; DataTables pages, searches and sorts them in the browser
+        ajax: function (_request, callback) {
+            $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
+                .done(function (res) {
+                    const rows = res.data || [];
+                    highlightId = highlightNewest
+                        ? rows.reduce(function (max, t) { return Math.max(max, t.id); }, 0)
+                        : null;
+                    callback({ data: rows });
+                })
+                .fail(function (xhr) {
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load medical tests.";
+                    highlightId = null;
+                    callback({ data: [] });
+                    hm.dtShowError(table, msg);
+                });
+        },
+        columns: [
+            { data: "testCode", render: hm.dtText },
+            { data: "registryCode", render: hm.dtText },
+            { data: "patientName", render: hm.dtText },
+            { data: "testName", render: hm.dtText },
+            { data: "testDate", render: hm.dtText },
+            { data: "testAmount", render: hm.dtMoney, className: "text-end" },
+            { data: "resultRemarks", render: hm.dtText }
+        ],
+        createdRow: function (tr, t) {
+            if (t.id === highlightId) $(tr).addClass("hm-row-new");
+        },
+        language: { emptyTable: "No medical tests found.", loadingRecords: "Loading..." }
+    });
 
-        const e = hm.escapeHtml;
-        const html = rows.map(function (t) {
-            const rowClass = t.id === highlightId ? ' class="hm-row-new"' : "";
-            return `<tr${rowClass}>
-                <td>${e(t.testCode)}</td>
-                <td>${e(t.registryCode)}</td>
-                <td>${e(t.patientName)}</td>
-                <td>${e(t.testName)}</td>
-                <td>${e(t.testDate)}</td>
-                <td class="text-end">${e(hm.formatMoney(t.testAmount))}</td>
-                <td>${e(t.resultRemarks)}</td>
-            </tr>`;
-        });
-
-        $tableBody.html(html.join(""));
+    // Reload the list, keep the current page; after a save go to the new record's page
+    function loadTests(showNewest) {
+        highlightNewest = !!showNewest;
+        table.ajax.reload(function () {
+            if (highlightId) hm.dtShowRow(table, function (t) { return t.id === highlightId; });
+        }, false);
     }
 
     // ---------- Test amount (display only; the server uses the catalog price) ----------
@@ -125,7 +132,7 @@
                 showTestAmount();
 
                 showAlert(res.message || "Test saved successfully.", "success");
-                loadTests(res.data && res.data.id);
+                loadTests(true);   // flash the record just saved
                 $testId.trigger("focus");
             })
             .fail(function (xhr) {
@@ -148,5 +155,5 @@
     });
 
     showTestAmount();
-    loadTests();
+    // The first load is done by the DataTable itself (ajax option above)
 })(jQuery);

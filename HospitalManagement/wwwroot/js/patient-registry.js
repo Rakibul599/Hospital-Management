@@ -10,7 +10,6 @@
     const CREATE_URL = "/PatientRegistry/Create";
     const RELEASE_BILL_URL = "/PatientRegistry/GetReleaseBill";
     const RELEASE_URL = "/PatientRegistry/Release";
-    const COLSPAN = 14;
     const STATUS_ADMITTED = 10;
 
     const $form = $("#registryForm");
@@ -27,19 +26,10 @@
     // Last loaded rows, by id (used to fill the Release modal)
     let registryById = {};
 
-    // ---------- Registry list ----------
-    function loadRegistry(highlightId) {
-        $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
-            .done(function (res) {
-                renderRegistry(res.data || [], highlightId);
-            })
-            .fail(function (xhr) {
-                const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load patient registry.";
-                $tableBody.html(
-                    `<tr><td colspan="${COLSPAN}" class="text-center text-danger py-4">${hm.escapeHtml(msg)}</td></tr>`
-                );
-            });
-    }
+    // Row to flash after a reload: a registry id, NEWEST (the one just saved) or null
+    const NEWEST = "newest";
+    let highlight = null;
+    let highlightId = null;
 
     // "08 Dec 2026 — Massive intracerebral hemorrhage" under the Deceased badge
     function deathNote(r) {
@@ -48,43 +38,79 @@
         return `<span class="hm-death-note" title="${hm.escapeHtml(text)}">${hm.escapeHtml(text)}</span>`;
     }
 
-    function renderRegistry(rows, highlightId) {
-        registryById = {};
-        rows.forEach(function (r) { registryById[r.id] = r; });
+    // ---------- Registry list (DataTables: 10 rows per page, search, sort) ----------
+    const e = hm.escapeHtml;
+    const table = hm.dataTable("#registryTable", {
+        // Rows come from GetAll; DataTables pages, searches and sorts them in the browser
+        ajax: function (_request, callback) {
+            $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
+                .done(function (res) {
+                    const rows = res.data || [];
+                    registryById = {};
+                    rows.forEach(function (r) { registryById[r.id] = r; });
 
-        if (rows.length === 0) {
-            $tableBody.html(`<tr><td colspan="${COLSPAN}" class="text-center text-muted py-4">No registry found.</td></tr>`);
-            return;
-        }
+                    // ORDER BY Id: the registry just saved has the highest id
+                    highlightId = highlight === NEWEST
+                        ? rows.reduce(function (max, r) { return Math.max(max, r.id); }, 0)
+                        : highlight;
+                    callback({ data: rows });
+                })
+                .fail(function (xhr) {
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load patient registry.";
+                    registryById = {};
+                    highlightId = null;
+                    callback({ data: [] });
+                    hm.dtShowError(table, msg);
+                });
+        },
+        columns: [
+            { data: "registryCode", render: hm.dtText },
+            { data: "patientDisplay", render: hm.dtText },
+            { data: "admitDate", render: hm.dtText },
+            { data: "diagnosis", render: hm.dtText },
+            { data: "doctorDisplay", render: hm.dtText },
+            { data: "cabinNo", render: hm.dtText },
+            { data: "cabinFeePerDay", render: hm.dtMoney, className: "text-end" },
+            { data: "doctorFee", render: hm.dtMoney, className: "text-end" },
+            { data: "days", render: hm.dtText, className: "text-end" },
+            { data: "releaseDate", render: hm.dtRender(function (v) { return e(v || "—"); }) },
+            {
+                data: "statusText",
+                render: hm.dtRender(function (v, r) {
+                    const badgeClass = STATUS_BADGE[r.status] || "hm-badge-default";
+                    return `<span class="hm-badge ${badgeClass}">${e(v)}</span>${deathNote(r)}`;
+                })
+            },
+            { data: "paidAmount", render: hm.dtMoney, className: "text-end hm-money-paid" },
+            {
+                data: "dueAmount",
+                render: hm.dtMoney,
+                className: "text-end",
+                createdCell: function (td, v) { $(td).addClass(v > 0 ? "hm-money-due" : "hm-money-zero"); }
+            },
+            {
+                data: null,
+                orderable: false,
+                searchable: false,
+                render: function (r) {
+                    return r.status === STATUS_ADMITTED
+                        ? `<button type="button" class="btn hm-btn-release" data-release-id="${r.id}">Release</button>`
+                        : "";
+                }
+            }
+        ],
+        createdRow: function (tr, r) {
+            if (r.id === highlightId) $(tr).addClass("hm-row-new");
+        },
+        language: { emptyTable: "No registry found.", loadingRecords: "Loading..." }
+    });
 
-        const e = hm.escapeHtml;
-        const html = rows.map(function (r) {
-            const rowClass = r.id === highlightId ? ' class="hm-row-new"' : "";
-            const badgeClass = STATUS_BADGE[r.status] || "hm-badge-default";
-            const dueClass = r.dueAmount > 0 ? "hm-money-due" : "hm-money-zero";
-            const action = r.status === STATUS_ADMITTED
-                ? `<button type="button" class="btn hm-btn-release" data-release-id="${r.id}">Release</button>`
-                : "";
-
-            return `<tr${rowClass}>
-                <td>${e(r.registryCode)}</td>
-                <td>${e(r.patientDisplay)}</td>
-                <td>${e(r.admitDate)}</td>
-                <td>${e(r.diagnosis)}</td>
-                <td>${e(r.doctorDisplay)}</td>
-                <td>${e(r.cabinNo)}</td>
-                <td class="text-end">${e(hm.formatMoney(r.cabinFeePerDay))}</td>
-                <td class="text-end">${e(hm.formatMoney(r.doctorFee))}</td>
-                <td class="text-end">${e(r.days)}</td>
-                <td>${e(r.releaseDate || "—")}</td>
-                <td><span class="hm-badge ${badgeClass}">${e(r.statusText)}</span>${deathNote(r)}</td>
-                <td class="text-end hm-money-paid">${e(hm.formatMoney(r.paidAmount))}</td>
-                <td class="text-end ${dueClass}">${e(hm.formatMoney(r.dueAmount))}</td>
-                <td>${action}</td>
-            </tr>`;
-        });
-
-        $tableBody.html(html.join(""));
+    // Reload the list, keep the current page, then go to the page of the flashed row
+    function loadRegistry(rowToHighlight) {
+        highlight = rowToHighlight || null;
+        table.ajax.reload(function () {
+            if (highlightId) hm.dtShowRow(table, function (r) { return r.id === highlightId; });
+        }, false);
     }
 
     // ---------- Form helpers ----------
@@ -151,7 +177,7 @@
             .done(function (res) {
                 $form[0].reset();   // admit date back to today, other charges back to 0
                 showAlert(res.message || "Registry saved successfully.", "success");
-                loadRegistry(res.data && res.data.id);
+                loadRegistry(NEWEST);   // new registry is the last row
             })
             .fail(function (xhr) {
                 const res = xhr.responseJSON;
@@ -345,5 +371,5 @@
             });
     });
 
-    loadRegistry();
+    // The first load is done by the DataTable itself (ajax option above)
 })(jQuery);

@@ -10,7 +10,7 @@ namespace HospitalManagement.Services
     public interface IPatientService
     {
         Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync();
-        Task<PagedResult<PatientDto>> GetPagedAsync(int page);
+        Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search);
         Task CreateAsync(PatientCreateDto dto);
     }
     public class PatientService : IPatientService
@@ -20,7 +20,9 @@ namespace HospitalManagement.Services
         private const int AddressMaxLength = 150;
         private const int MinAge = 0;
         private const int MaxAge = 150;
-        private const int PageSize = 10;
+        private const int DefaultPageSize = 10;
+        private static readonly int[] AllowedPageSizes = [10, 25, 50, 100];
+        private const int MaxSearchLength = 100;
 
         // English letters only, spaces, dot, hyphen, apostrophe
         private static readonly Regex NameRegex = new(@"^[A-Za-z\s.'\-]+$", RegexOptions.Compiled);
@@ -39,9 +41,17 @@ namespace HospitalManagement.Services
         // Patient Registry dropdown: Id, code, name, age only
         public Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync() => _patientRepository.GetDropdownAsync();
 
-        // Patient List: 10 per page. A page past the end is moved to the last page by the repository.
-        public Task<PagedResult<PatientDto>> GetPagedAsync(int page)
-            => _patientRepository.GetPagedAsync(page < 1 ? 1 : page, PageSize);
+        // Patient List: page size chosen on the page (10/25/50/100, anything else -> 10).
+        // A page past the end is moved to the last page by the repository.
+        public Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search)
+        {
+            if (!AllowedPageSizes.Contains(pageSize)) pageSize = DefaultPageSize;
+
+            search = search?.Trim();
+            if (search?.Length > MaxSearchLength) search = search[..MaxSearchLength];
+
+            return _patientRepository.GetPagedAsync(page < 1 ? 1 : page, pageSize, search);
+        }
 
         public async Task CreateAsync(PatientCreateDto dto)
         {

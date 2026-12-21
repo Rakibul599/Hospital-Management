@@ -321,33 +321,25 @@ body {
 
 a.hm-btn-details { text-decoration: none; }
 
-/* ---------- Pager (Patient List) ---------- */
-.hm-pager {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .5rem;
-  margin-top: .85rem;
+
+/* ---------- DataTables (all list tables) ---------- */
+/* The wide table scrolls by itself; search, length and pager stay in place */
+.dt-container .dt-layout-table > div {
+  display: block;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: .25rem;
 }
-.hm-pager:empty { display: none; }
-.hm-pager-info { color: var(--hm-muted); font-size: .875rem; }
-.hm-pager-buttons { display: flex; flex-wrap: wrap; gap: .25rem; }
-.hm-page-btn {
-  min-width: 2.1rem;
-  padding: .3rem .65rem;
-  font-size: .875rem;
-  color: var(--hm-primary);
-  background: #fff;
-  border: 1px solid var(--hm-border);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.hm-page-btn:hover:not([disabled]):not(.active) { background: var(--hm-table-head); }
-.hm-page-btn.active {
+.dt-container > .row:first-child { margin-top: 0 !important; margin-bottom: .5rem; }
+.dt-container .dt-search input { min-width: 14rem; margin-left: 0 !important; }
+.dt-container .dt-info { color: var(--hm-muted); font-size: .875rem; }
+.dt-container .pagination { margin-bottom: 0; }
+.dt-container .page-link { color: var(--hm-primary); font-size: .875rem; }
+.dt-container .page-item.active .page-link {
   color: #fff;
   background: var(--hm-primary);
   border-color: var(--hm-primary);
-  cursor: default;
 }
-.hm-page-btn[disabled] { color: var(--hm-muted); opacity: .55; cursor: not-allowed; }
+/* Keep the project's table look; DataTables only adds the sort arrows */
+table.dataTable.hm-table thead th { background: var(--hm-table-head); }
+table.dataTable.hm-table > tbody > tr > td.dt-empty { color: var(--hm-muted); padding: 1.5rem; }

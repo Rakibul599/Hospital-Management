@@ -94,31 +94,28 @@
 <section class="hm-card">
     <h2 class="hm-card-title">Patient Registry</h2>
 
-    <div class="hm-table-scroll">
-        <table class="table hm-table mb-0 text-nowrap">
-            <thead>
-                <tr>
-                    <th>Registry ID</th>
-                    <th>Patient</th>
-                    <th>Admit</th>
-                    <th>Diagnosis</th>
-                    <th>Doctor</th>
-                    <th>Cabin</th>
-                    <th class="text-end">Cabin Fee/Day</th>
-                    <th class="text-end">Doctor Fee</th>
-                    <th class="text-end">Days</th>
-                    <th>Release</th>
-                    <th>Status</th>
-                    <th class="text-end">Paid</th>
-                    <th class="text-end">Due</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody id="registryTableBody">
-                <tr><td colspan="14" class="text-center text-muted py-4">Loading...</td></tr>
-            </tbody>
-        </table>
-    </div>
+    <!-- Paging, search and sort by DataTables (patient-registry.js) -->
+    <table id="registryTable" class="table hm-table mb-0 text-nowrap w-100">
+        <thead>
+            <tr>
+                <th>Registry ID</th>
+                <th>Patient</th>
+                <th>Admit</th>
+                <th>Diagnosis</th>
+                <th>Doctor</th>
+                <th>Cabin</th>
+                <th class="text-end">Cabin Fee/Day</th>
+                <th class="text-end">Doctor Fee</th>
+                <th class="text-end">Days</th>
+                <th>Release</th>
+                <th>Status</th>
+                <th class="text-end">Paid</th>
+                <th class="text-end">Due</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody id="registryTableBody"></tbody>
+    </table>
 </section>
 
 <!-- Release modal -->
