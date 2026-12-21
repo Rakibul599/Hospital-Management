@@ -69,7 +69,7 @@ namespace HospitalManagement.Services
         /// </summary>
         public async Task<ReleaseBillDto> GetReleaseBillAsync(long id, string? releaseDate)
         {
-            var registry = await GetAdmittedRegistryAsync(id);
+            var registry = await GetAdmittedBillInfoAsync(id);
 
             var errors = new Dictionary<string, List<string>>();
             var release = ParseReleaseDate(releaseDate, registry.AdmitDate, (f, m) => AddError(errors, f, m));
@@ -80,7 +80,7 @@ namespace HospitalManagement.Services
 
         public async Task ReleaseAsync(long id, PatientRegistryReleaseDto dto)
         {
-            var registry = await GetAdmittedRegistryAsync(id);
+            var registry = await GetAdmittedBillInfoAsync(id);
 
             var errors = new Dictionary<string, List<string>>();
             void Add(string field, string message) => AddError(errors, field, message);
@@ -116,9 +116,9 @@ namespace HospitalManagement.Services
                 throw SingleError("request", "This patient has already been released.");
         }
 
-        // Exists? Admitted? are true/false checks; then the row is read for the bill
+        // Exists? Admitted? are true/false checks; then only the bill values are read
         // (admit date, fees, paid, tests total).
-        private async Task<PatientRegistry> GetAdmittedRegistryAsync(long id)
+        private async Task<RegistryBillInfo> GetAdmittedBillInfoAsync(long id)
         {
             if (!await _registryRepository.ExistsAsync(id))
                 throw new NotFoundException($"Patient registry with id {id} was not found.");
@@ -126,7 +126,7 @@ namespace HospitalManagement.Services
             if (!await _registryRepository.HasStatusAsync(id, (int)RegistryStatus.Admitted))
                 throw SingleError("request", "This patient has already been released.");
 
-            return await _registryRepository.GetByIdAsync(id)
+            return await _registryRepository.GetBillInfoAsync(id)
                 ?? throw new NotFoundException($"Patient registry with id {id} was not found.");
         }
 
@@ -219,7 +219,7 @@ namespace HospitalManagement.Services
             return null;
         }
 
-        private static ReleaseBillDto BuildBill(PatientRegistry r, DateTime endDate)
+        private static ReleaseBillDto BuildBill(RegistryBillInfo r, DateTime endDate)
         {
             var days = BillingCalculator.CalculateDays(r.AdmitDate, endDate);
             var total = BillingCalculator.CalculateTotal(r.CabinFeePerDay, days, r.DoctorFee, r.OtherCharges, r.TestsTotal);
@@ -394,7 +394,15 @@ namespace HospitalManagement.Services
             var status = Enum.IsDefined(typeof(RegistryStatus), r.Status) ? (RegistryStatus?)r.Status : null;
 
             // Bill up to release date, or up to now while still admitted
-            var bill = BuildBill(r, r.ReleaseDate ?? DateTime.Now);
+            var bill = BuildBill(new RegistryBillInfo
+            {
+                AdmitDate = r.AdmitDate,
+                CabinFeePerDay = r.CabinFeePerDay,
+                DoctorFee = r.DoctorFee,
+                OtherCharges = r.OtherCharges,
+                PaidAmount = r.PaidAmount,
+                TestsTotal = r.TestsTotal
+            }, r.ReleaseDate ?? DateTime.Now);
 
             return new PatientRegistryDto
             {

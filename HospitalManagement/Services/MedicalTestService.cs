@@ -56,9 +56,8 @@ namespace HospitalManagement.Services
                 list.Add(message);
             }
 
-            // Patient registry: required, must exist, patient must still be admitted (true/false checks).
-            // Only an admitted registry is read, for its admit date (test date check below).
-            PatientRegistry? registry = null;
+            // Patient registry: required, must exist, patient must still be admitted (true/false checks)
+            var registryOk = false;
             if (dto.RegistryId is not long registryId)
             {
                 Add(nameof(dto.RegistryId), "Patient registry is required.");
@@ -73,14 +72,11 @@ namespace HospitalManagement.Services
             }
             else
             {
-                registry = await _registryRepository.GetByIdAsync(registryId);
-                if (registry is null)   // removed between the two reads
-                    Add(nameof(dto.RegistryId), "Selected patient registry does not exist.");
+                registryOk = true;
             }
 
             // Test: required, must exist and be active (true/false checks).
-            // Only an active test is read, for its price (the amount always comes from the catalog).
-            TestCatalog? catalog = null;
+            // The price is taken from the catalog when the record is inserted.
             if (dto.TestId is not int testId)
             {
                 Add(nameof(dto.TestId), "Test name is required.");
@@ -93,12 +89,6 @@ namespace HospitalManagement.Services
             {
                 Add(nameof(dto.TestId), "Selected test is not available.");
             }
-            else
-            {
-                catalog = await _testCatalogRepository.GetByIdAsync(testId);
-                if (catalog is null)   // removed between the two reads
-                    Add(nameof(dto.TestId), "Selected test does not exist.");
-            }
 
             // Test date: required, valid, not before admit date, not in the future
             DateTime testDate = default;
@@ -109,8 +99,8 @@ namespace HospitalManagement.Services
                 Add(nameof(dto.TestDate), "Test date is not a valid date.");
             else if (testDate.Date > DateTime.Today)
                 Add(nameof(dto.TestDate), "Test date cannot be in the future.");
-            else if (registry is not null && testDate.Date < registry.AdmitDate.Date)
-                Add(nameof(dto.TestDate), $"Test date cannot be before the admit date ({FormatDate(registry.AdmitDate)}).");
+            else if (registryOk && await _registryRepository.IsBeforeAdmitDateAsync(dto.RegistryId!.Value, testDate))
+                Add(nameof(dto.TestDate), "Test date cannot be before the admit date.");
 
             // Result / remarks: optional, max 250 (NVARCHAR, any language)
             var remarks = dto.ResultRemarks?.Trim();
@@ -126,14 +116,10 @@ namespace HospitalManagement.Services
             return new MedicalTest
             {
                 RegistryId = dto.RegistryId!.Value,
-                TestId = catalog!.Id,
+                TestId = dto.TestId!.Value,
                 TestDate = testDate.Date,
-                TestAmount = catalog.TestAmount,   // price always from the catalog
                 ResultRemarks = string.IsNullOrEmpty(remarks) ? null : remarks
             };
         }
-
-        private static string FormatDate(DateTime value) =>
-            value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
     }
 }

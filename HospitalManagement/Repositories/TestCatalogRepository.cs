@@ -14,8 +14,6 @@ namespace HospitalManagement.Repositories
         /// tests by SortOrder, TestName inside a group.
         /// </summary>
         Task<IEnumerable<TestCategoryGroupDto>> GetByStatusGroupedAsync(int status, string otherGroup);
-        /// <summary>Full catalog row: only where its data is needed (the test price).</summary>
-        Task<TestCatalog?> GetByIdAsync(int id);
         /// <summary>True if a test with this id exists (validation only).</summary>
         Task<bool> ExistsAsync(int id);
         /// <summary>True if the test exists and has this status (validation only).</summary>
@@ -28,9 +26,6 @@ namespace HospitalManagement.Repositories
     /// </summary>
     public class TestCatalogRepository : ITestCatalogRepository
     {
-        private const string SelectColumns =
-            "Id, TestName, TestAmount, Category, SortOrder, Status, CreationTime, ModificationTime";
-
         private readonly ISession _session;
 
         public TestCatalogRepository(ISession session)
@@ -77,17 +72,6 @@ namespace HospitalManagement.Repositories
                            }).ToList()
                        })
                        .ToList();
-        }
-
-        public async Task<TestCatalog?> GetByIdAsync(int id)
-        {
-            var sql = $"SELECT {SelectColumns} FROM dbo.TestCatalog WHERE Id = :Id;";
-
-            IQuery query = _session.CreateSQLQuery(sql)
-                .SetParameter("Id", id, NHibernateUtil.Int32)
-                .SetResultTransformer(Transformers.AliasToBean<TestCatalog>());
-
-            return await query.UniqueResultAsync<TestCatalog?>();
         }
 
         public async Task<bool> ExistsAsync(int id)

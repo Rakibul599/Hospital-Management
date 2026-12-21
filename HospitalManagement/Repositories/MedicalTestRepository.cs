@@ -47,22 +47,25 @@ namespace HospitalManagement.Repositories
 
         public async Task<long> InsertAsync(MedicalTest test)
         {
-            // OUTPUT returns the new Id in the same statement
+            // The price is always taken from the catalog, inside the same statement
+            // (test.TestAmount is not used). OUTPUT returns the new Id.
             const string sql = @"
                 INSERT INTO dbo.MedicalTests
                     (RegistryId, TestId, TestDate, TestAmount, ResultRemarks, CreationTime)
                 OUTPUT INSERTED.Id
-                VALUES
-                    (:RegistryId, :TestId, :TestDate, :TestAmount, :ResultRemarks, GETDATE());";
+                SELECT  :RegistryId, c.Id, :TestDate, c.TestAmount, :ResultRemarks, GETDATE()
+                FROM    dbo.TestCatalog c
+                WHERE   c.Id = :TestId;";
 
             IQuery query = _session.CreateSQLQuery(sql)
                 .SetParameter("RegistryId", test.RegistryId, NHibernateUtil.Int64)
                 .SetParameter("TestId", test.TestId, NHibernateUtil.Int32)
                 .SetParameter("TestDate", test.TestDate.Date, NHibernateUtil.Date)
-                .SetParameter("TestAmount", test.TestAmount, NHibernateUtil.Decimal)
                 .SetParameter("ResultRemarks", test.ResultRemarks, NHibernateUtil.String);
 
-            return await query.UniqueResultAsync<long>();
+            // No row inserted only if the test was removed from the catalog after validation
+            return await query.UniqueResultAsync<long?>()
+                ?? throw new InvalidOperationException($"Test {test.TestId} was not found in the catalog.");
         }
 
         // Row → MedicalTestDto (display values: T0001, H0001, "20 Dec 2026")

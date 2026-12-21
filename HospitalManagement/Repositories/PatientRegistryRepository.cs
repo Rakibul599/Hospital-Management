@@ -11,8 +11,10 @@ namespace HospitalManagement.Repositories
     {
         Task<IEnumerable<PatientRegistry>> GetAllAsync();
         Task<IEnumerable<RegistryDropdownDto>> GetDropdownByStatusAsync(int status);
-        /// <summary>Full registry row: only where its data is needed (bill, admit date).</summary>
-        Task<PatientRegistry?> GetByIdAsync(long id);
+        /// <summary>Only the values the release bill needs (fees, paid, tests total, admit date).</summary>
+        Task<RegistryBillInfo?> GetBillInfoAsync(long id);
+        /// <summary>True if the date (day only) is before the registry's admit date (validation only).</summary>
+        Task<bool> IsBeforeAdmitDateAsync(long id, DateTime date);
         /// <summary>True if a registry with this id exists (validation only).</summary>
         Task<bool> ExistsAsync(long id);
         /// <summary>True if the registry exists and has this status (validation only).</summary>
@@ -88,13 +90,36 @@ namespace HospitalManagement.Repositories
                        .ToList();
         }
 
-        public async Task<PatientRegistry?> GetByIdAsync(long id)
+        public async Task<RegistryBillInfo?> GetBillInfoAsync(long id)
         {
-            IQuery query = _session.CreateSQLQuery(SelectWithJoins + " WHERE r.Id = :Id;")
-                .SetParameter("Id", id, NHibernateUtil.Int64)
-                .SetResultTransformer(Transformers.AliasToBean<PatientRegistry>());
+            const string sql = @"
+                SELECT  r.AdmitDate, r.CabinFeePerDay, r.DoctorFee, r.OtherCharges, r.PaidAmount,
+                        ISNULL((SELECT SUM(mt.TestAmount) FROM dbo.MedicalTests mt WHERE mt.RegistryId = r.Id), 0) AS TestsTotal
+                FROM    dbo.PatientRegistry r
+                WHERE   r.Id = :Id;";
 
-            return await query.UniqueResultAsync<PatientRegistry?>();
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int64)
+                .SetResultTransformer(Transformers.AliasToBean<RegistryBillInfo>());
+
+            return await query.UniqueResultAsync<RegistryBillInfo?>();
+        }
+
+        public async Task<bool> IsBeforeAdmitDateAsync(long id, DateTime date)
+        {
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.PatientRegistry
+                    WHERE  Id = :Id AND :Date < CAST(AdmitDate AS DATE)
+                ) THEN 1 ELSE 0 END AS Found;";
+
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int64)
+                .SetParameter("Date", date.Date, NHibernateUtil.Date)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
+
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
         }
 
         public async Task<bool> ExistsAsync(long id)
