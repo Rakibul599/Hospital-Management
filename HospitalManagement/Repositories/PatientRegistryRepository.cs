@@ -1,9 +1,9 @@
-using System.Data;
-using HospitalManagement.Data;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
 using HospitalManagement.Services;
-using Microsoft.Data.SqlClient;
+using NHibernate;
+using NHibernate.Transform;
+using ISession = NHibernate.ISession;
 
 namespace HospitalManagement.Repositories
 {
@@ -11,7 +11,12 @@ namespace HospitalManagement.Repositories
     {
         Task<IEnumerable<PatientRegistry>> GetAllAsync();
         Task<IEnumerable<RegistryDropdownDto>> GetDropdownByStatusAsync(int status);
+        /// <summary>Full registry row: only where its data is needed (bill, admit date).</summary>
         Task<PatientRegistry?> GetByIdAsync(long id);
+        /// <summary>True if a registry with this id exists (validation only).</summary>
+        Task<bool> ExistsAsync(long id);
+        /// <summary>True if the registry exists and has this status (validation only).</summary>
+        Task<bool> HasStatusAsync(long id, int status);
         Task<long> InsertAsync(PatientRegistry registry);
         Task<bool> PatientHasStatusAsync(long patientId, int status);
         Task<bool> CabinHasStatusAsync(string cabinNo, int status);
@@ -20,11 +25,12 @@ namespace HospitalManagement.Repositories
     }
 
     /// <summary>
-    /// PatientRegistry data access using raw, parameterized SQL (ADO.NET).
+    /// PatientRegistry data access: raw SQL through NHibernate IQuery; rows become objects
+    /// with SetResultTransformer(AliasToBean), so column aliases match property names.
     /// </summary>
     public class PatientRegistryRepository : IPatientRegistryRepository
     {
-        // Registry columns + patient and doctor names via JOIN
+        // Registry columns + patient and doctor names via JOIN (aliases = PatientRegistry properties)
         private const string SelectWithJoins = @"
             SELECT  r.Id, r.PatientId, r.DoctorId, r.AdmitDate, r.Diagnosis, r.CabinNo,
                     r.CabinFeePerDay, r.DoctorFee, r.OtherCharges, r.PaidAmount,
@@ -39,24 +45,19 @@ namespace HospitalManagement.Repositories
                     INNER JOIN dbo.Patient p ON p.Id = r.PatientId
                     INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId";
 
-        private readonly IDbConnectionFactory _connectionFactory;
+        private readonly ISession _session;
 
-        public PatientRegistryRepository(IDbConnectionFactory connectionFactory)
+        public PatientRegistryRepository(ISession session)
         {
-            _connectionFactory = connectionFactory;
+            _session = session;
         }
 
-        // Rows are read with LINQ (no loop written here). ToList() reads every row
-        // before the reader/connection are closed. LINQ reads rows synchronously.
         public async Task<IEnumerable<PatientRegistry>> GetAllAsync()
         {
-            var sql = SelectWithJoins + " ORDER BY r.Id;";
+            IQuery query = _session.CreateSQLQuery(SelectWithJoins + " ORDER BY r.Id;")
+                .SetResultTransformer(Transformers.AliasToBean<PatientRegistry>());
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            await using var reader = await command.ExecuteReaderAsync();
-
-            return reader.Cast<IDataRecord>().Select(Map).ToList();
+            return await query.ListAsync<PatientRegistry>();
         }
 
         /// <summary>
@@ -65,103 +66,125 @@ namespace HospitalManagement.Repositories
         public async Task<IEnumerable<RegistryDropdownDto>> GetDropdownByStatusAsync(int status)
         {
             const string sql = @"
-                SELECT  r.Id, p.FullName, r.AdmitDate, r.Diagnosis
+                SELECT  r.Id, p.FullName AS PatientName, r.AdmitDate, r.Diagnosis
                 FROM    dbo.PatientRegistry r
                         INNER JOIN dbo.Patient p ON p.Id = r.PatientId
-                WHERE   r.Status = @Status
+                WHERE   r.Status = :Status
                 ORDER BY r.Id;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Status", SqlDbType.Int).Value = status;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<DropdownRow>());
 
-            await using var reader = await command.ExecuteReaderAsync();
-            return reader.Cast<IDataRecord>()
-                         .Select(r =>
-                         {
-                             var id = r.GetInt64(0);
-                             return new RegistryDropdownDto
-                             {
-                                 Id = id,
-                                 RegistryCode = $"H{id:D4}",
-                                 PatientName = r.GetString(1),
-                                 AdmitDate = DateDisplay.Format(r.GetDateTime(2)),
-                                 Diagnosis = r.GetString(3)
-                             };
-                         })
-                         .ToList();
+            var rows = await query.ListAsync<DropdownRow>();
+            return rows.Select(r => new RegistryDropdownDto
+                       {
+                           Id = r.Id,
+                           RegistryCode = $"H{r.Id:D4}",
+                           PatientName = r.PatientName,
+                           AdmitDate = DateDisplay.Format(r.AdmitDate),
+                           Diagnosis = r.Diagnosis
+                       })
+                       .ToList();
         }
 
         public async Task<PatientRegistry?> GetByIdAsync(long id)
         {
-            var sql = SelectWithJoins + " WHERE r.Id = @Id;";
+            IQuery query = _session.CreateSQLQuery(SelectWithJoins + " WHERE r.Id = :Id;")
+                .SetParameter("Id", id, NHibernateUtil.Int64)
+                .SetResultTransformer(Transformers.AliasToBean<PatientRegistry>());
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Id", SqlDbType.BigInt).Value = id;
+            return await query.UniqueResultAsync<PatientRegistry?>();
+        }
 
-            await using var reader = await command.ExecuteReaderAsync();
-            return await reader.ReadAsync() ? Map(reader) : null;
+        public async Task<bool> ExistsAsync(long id)
+        {
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.PatientRegistry WHERE Id = :Id
+                ) THEN 1 ELSE 0 END AS Found;";
+
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int64)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
+
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
+        }
+
+        public async Task<bool> HasStatusAsync(long id, int status)
+        {
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.PatientRegistry WHERE Id = :Id AND Status = :Status
+                ) THEN 1 ELSE 0 END AS Found;";
+
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int64)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
+
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
         }
 
         public async Task<long> InsertAsync(PatientRegistry registry)
         {
+            // OUTPUT returns the new Id in the same statement
             const string sql = @"
                 INSERT INTO dbo.PatientRegistry
                     (PatientId, DoctorId, AdmitDate, Diagnosis, CabinNo, CabinFeePerDay,
                      DoctorFee, OtherCharges, PaidAmount, ReleaseDate, Status, CreationTime, ModificationTime)
+                OUTPUT INSERTED.Id
                 VALUES
-                    (@PatientId, @DoctorId, @AdmitDate, @Diagnosis, @CabinNo, @CabinFeePerDay,
-                     @DoctorFee, @OtherCharges, @PaidAmount, NULL, @Status, GETDATE(), GETDATE());
+                    (:PatientId, :DoctorId, :AdmitDate, :Diagnosis, :CabinNo, :CabinFeePerDay,
+                     :DoctorFee, :OtherCharges, :PaidAmount, NULL, :Status, GETDATE(), GETDATE());";
 
-                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("PatientId", registry.PatientId, NHibernateUtil.Int64)
+                .SetParameter("DoctorId", registry.DoctorId, NHibernateUtil.Int32)
+                .SetParameter("AdmitDate", registry.AdmitDate, NHibernateUtil.DateTime)
+                .SetParameter("Diagnosis", registry.Diagnosis, NHibernateUtil.AnsiString)
+                .SetParameter("CabinNo", registry.CabinNo, NHibernateUtil.AnsiString)
+                .SetParameter("CabinFeePerDay", registry.CabinFeePerDay, NHibernateUtil.Decimal)
+                .SetParameter("DoctorFee", registry.DoctorFee, NHibernateUtil.Decimal)
+                .SetParameter("OtherCharges", registry.OtherCharges, NHibernateUtil.Decimal)
+                .SetParameter("PaidAmount", registry.PaidAmount, NHibernateUtil.Decimal)
+                .SetParameter("Status", registry.Status, NHibernateUtil.Int32);
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-
-            command.Parameters.Add("@PatientId", SqlDbType.BigInt).Value = registry.PatientId;
-            command.Parameters.Add("@DoctorId", SqlDbType.Int).Value = registry.DoctorId;
-            command.Parameters.Add("@AdmitDate", SqlDbType.DateTime).Value = registry.AdmitDate;
-            command.Parameters.Add("@Diagnosis", SqlDbType.VarChar, 200).Value = registry.Diagnosis;
-            command.Parameters.Add("@CabinNo", SqlDbType.VarChar, 50).Value = registry.CabinNo;
-            AddMoney(command, "@CabinFeePerDay", registry.CabinFeePerDay);
-            AddMoney(command, "@DoctorFee", registry.DoctorFee);
-            AddMoney(command, "@OtherCharges", registry.OtherCharges);
-            AddMoney(command, "@PaidAmount", registry.PaidAmount);
-            command.Parameters.Add("@Status", SqlDbType.Int).Value = registry.Status;
-
-            var newId = await command.ExecuteScalarAsync();
-            return Convert.ToInt64(newId);
+            return await query.UniqueResultAsync<long>();
         }
 
         public async Task<bool> PatientHasStatusAsync(long patientId, int status)
         {
             const string sql = @"
                 SELECT CASE WHEN EXISTS (
-                    SELECT 1 FROM dbo.PatientRegistry WHERE PatientId = @PatientId AND Status = @Status
-                ) THEN 1 ELSE 0 END;";
+                    SELECT 1 FROM dbo.PatientRegistry WHERE PatientId = :PatientId AND Status = :Status
+                ) THEN 1 ELSE 0 END AS Found;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@PatientId", SqlDbType.BigInt).Value = patientId;
-            command.Parameters.Add("@Status", SqlDbType.Int).Value = status;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("PatientId", patientId, NHibernateUtil.Int64)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
-            return Convert.ToInt32(await command.ExecuteScalarAsync()) == 1;
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
         }
 
         public async Task<bool> CabinHasStatusAsync(string cabinNo, int status)
         {
             const string sql = @"
                 SELECT CASE WHEN EXISTS (
-                    SELECT 1 FROM dbo.PatientRegistry WHERE CabinNo = @CabinNo AND Status = @Status
-                ) THEN 1 ELSE 0 END;";
+                    SELECT 1 FROM dbo.PatientRegistry WHERE CabinNo = :CabinNo AND Status = :Status
+                ) THEN 1 ELSE 0 END AS Found;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@CabinNo", SqlDbType.VarChar, 50).Value = cabinNo;
-            command.Parameters.Add("@Status", SqlDbType.Int).Value = status;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("CabinNo", cabinNo, NHibernateUtil.AnsiString)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
-            return Convert.ToInt32(await command.ExecuteScalarAsync()) == 1;
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
         }
 
         /// <summary>
@@ -174,65 +197,38 @@ namespace HospitalManagement.Repositories
         {
             const string sql = @"
                 UPDATE dbo.PatientRegistry
-                SET    ReleaseDate      = @ReleaseDate,
-                       Status           = @NewStatus,
-                       PaidAmount       = PaidAmount + @Payment,
-                       DateOfDeath      = @DateOfDeath,
-                       ReasonOfDeath    = @ReasonOfDeath,
+                SET    ReleaseDate      = :ReleaseDate,
+                       Status           = :NewStatus,
+                       PaidAmount       = PaidAmount + :Payment,
+                       DateOfDeath      = :DateOfDeath,
+                       ReasonOfDeath    = :ReasonOfDeath,
                        ModificationTime = GETDATE()
-                WHERE  Id = @Id AND Status = @ExpectedStatus;";
+                WHERE  Id = :Id AND Status = :ExpectedStatus;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int64)
+                .SetParameter("ReleaseDate", releaseDate, NHibernateUtil.DateTime)
+                .SetParameter("NewStatus", newStatus, NHibernateUtil.Int32)
+                .SetParameter("Payment", payment, NHibernateUtil.Decimal)
+                .SetParameter("DateOfDeath", dateOfDeath?.Date, NHibernateUtil.Date)
+                .SetParameter("ReasonOfDeath", reasonOfDeath, NHibernateUtil.AnsiString)
+                .SetParameter("ExpectedStatus", expectedStatus, NHibernateUtil.Int32);
 
-            command.Parameters.Add("@Id", SqlDbType.BigInt).Value = id;
-            command.Parameters.Add("@ReleaseDate", SqlDbType.DateTime).Value = releaseDate;
-            command.Parameters.Add("@NewStatus", SqlDbType.Int).Value = newStatus;
-            AddMoney(command, "@Payment", payment);
-            command.Parameters.Add("@DateOfDeath", SqlDbType.Date).Value = (object?)dateOfDeath ?? DBNull.Value;
-            command.Parameters.Add("@ReasonOfDeath", SqlDbType.VarChar, 200).Value = (object?)reasonOfDeath ?? DBNull.Value;
-            command.Parameters.Add("@ExpectedStatus", SqlDbType.Int).Value = expectedStatus;
-
-            return await command.ExecuteNonQueryAsync() == 1;
+            return await query.ExecuteUpdateAsync() == 1;
         }
 
-        private static void AddMoney(SqlCommand command, string name, decimal value)
+        // ---------- Row shapes for AliasToBean (aliases = property names) ----------
+        private sealed class DropdownRow
         {
-            var p = command.Parameters.Add(name, SqlDbType.Decimal);
-            p.Precision = 10;
-            p.Scale = 2;
-            p.Value = value;
+            public long Id { get; set; }
+            public string PatientName { get; set; } = string.Empty;
+            public DateTime AdmitDate { get; set; }
+            public string Diagnosis { get; set; } = string.Empty;
         }
 
-        private static PatientRegistry Map(IDataRecord reader)
+        private sealed class ExistsRow
         {
-            var releaseOrdinal = reader.GetOrdinal("ReleaseDate");
-            var specOrdinal = reader.GetOrdinal("DoctorSpecialization");
-
-            return new PatientRegistry
-            {
-                Id = reader.GetInt64(reader.GetOrdinal("Id")),
-                PatientId = reader.GetInt64(reader.GetOrdinal("PatientId")),
-                DoctorId = reader.GetInt32(reader.GetOrdinal("DoctorId")),
-                AdmitDate = reader.GetDateTime(reader.GetOrdinal("AdmitDate")),
-                Diagnosis = reader.GetString(reader.GetOrdinal("Diagnosis")),
-                CabinNo = reader.GetString(reader.GetOrdinal("CabinNo")),
-                CabinFeePerDay = reader.GetDecimal(reader.GetOrdinal("CabinFeePerDay")),
-                DoctorFee = reader.GetDecimal(reader.GetOrdinal("DoctorFee")),
-                OtherCharges = reader.GetDecimal(reader.GetOrdinal("OtherCharges")),
-                PaidAmount = reader.GetDecimal(reader.GetOrdinal("PaidAmount")),
-                ReleaseDate = reader.IsDBNull(releaseOrdinal) ? null : reader.GetDateTime(releaseOrdinal),
-                DateOfDeath = reader.IsDBNull(reader.GetOrdinal("DateOfDeath")) ? null : reader.GetDateTime(reader.GetOrdinal("DateOfDeath")),
-                ReasonOfDeath = reader.IsDBNull(reader.GetOrdinal("ReasonOfDeath")) ? null : reader.GetString(reader.GetOrdinal("ReasonOfDeath")),
-                Status = reader.GetInt32(reader.GetOrdinal("Status")),
-                CreationTime = reader.GetDateTime(reader.GetOrdinal("CreationTime")),
-                ModificationTime = reader.GetDateTime(reader.GetOrdinal("ModificationTime")),
-                PatientName = reader.GetString(reader.GetOrdinal("PatientName")),
-                PatientAge = reader.GetInt32(reader.GetOrdinal("PatientAge")),
-                TestsTotal = reader.GetDecimal(reader.GetOrdinal("TestsTotal")),
-                DoctorName = reader.GetString(reader.GetOrdinal("DoctorName")),
-                DoctorSpecialization = reader.IsDBNull(specOrdinal) ? null : reader.GetString(specOrdinal)
-            };
+            public int Found { get; set; }
         }
     }
 }

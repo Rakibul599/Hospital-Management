@@ -1,8 +1,8 @@
-using System.Data;
-using HospitalManagement.Data;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
-using Microsoft.Data.SqlClient;
+using NHibernate;
+using NHibernate.Transform;
+using ISession = NHibernate.ISession;
 
 namespace HospitalManagement.Repositories
 {
@@ -14,19 +14,23 @@ namespace HospitalManagement.Repositories
         /// doctors by Id inside a group.
         /// </summary>
         Task<IEnumerable<DoctorGroupDto>> GetByStatusGroupedAsync(int status, string otherGroup);
-        Task<Doctor?> GetByIdAsync(int id);
+        /// <summary>True if a doctor with this id exists (validation only).</summary>
+        Task<bool> ExistsAsync(int id);
+        /// <summary>True if the doctor exists and has this status (validation only).</summary>
+        Task<bool> HasStatusAsync(int id, int status);
     }
 
+    /// <summary>
+    /// Doctors data access: raw SQL through NHibernate IQuery; rows become objects
+    /// with SetResultTransformer(AliasToBean), so column aliases match property names.
+    /// </summary>
     public class DoctorRepository : IDoctorRepository
     {
-        private const string SelectColumns =
-            "Id, FullName, Specialization, Status, CreationTime, ModificationTime";
+        private readonly ISession _session;
 
-        private readonly IDbConnectionFactory _connectionFactory;
-
-        public DoctorRepository(IDbConnectionFactory connectionFactory)
+        public DoctorRepository(ISession session)
         {
-            _connectionFactory = connectionFactory;
+            _session = session;
         }
 
         public async Task<IEnumerable<DoctorGroupDto>> GetByStatusGroupedAsync(int status, string otherGroup)
@@ -35,72 +39,83 @@ namespace HospitalManagement.Repositories
             const string sql = @"
                 WITH D AS (
                     SELECT  Id, FullName, Specialization,
-                            ISNULL(NULLIF(TRIM(Specialization), N''), @OtherGroup) AS GroupKey
+                            ISNULL(NULLIF(TRIM(Specialization), N''), :OtherGroup) AS GroupKey
                     FROM    dbo.Doctors
-                    WHERE   Status = @Status
+                    WHERE   Status = :Status
                 )
                 SELECT  Id, FullName, Specialization,
                         FIRST_VALUE(GroupKey) OVER (PARTITION BY GroupKey ORDER BY Id) AS GroupName
                 FROM    D
-                ORDER BY CASE WHEN GroupKey = @OtherGroup THEN 1 ELSE 0 END,
+                ORDER BY CASE WHEN GroupKey = :OtherGroup THEN 1 ELSE 0 END,
                          MIN(Id) OVER (PARTITION BY GroupKey),
                          Id;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Status", SqlDbType.Int).Value = status;
-            command.Parameters.Add("@OtherGroup", SqlDbType.NVarChar, 100).Value = otherGroup;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetParameter("OtherGroup", otherGroup, NHibernateUtil.String)
+                .SetResultTransformer(Transformers.AliasToBean<DoctorGroupRow>());
 
-            await using var reader = await command.ExecuteReaderAsync();
+            var rows = await query.ListAsync<DoctorGroupRow>();
 
             // GroupBy keeps the SQL order: groups in order of their first row, doctors in row order.
-            // The final ToList() reads every row before the reader is closed.
-            return reader.Cast<IDataRecord>()
-                         .Select(r => new
-                         {
-                             GroupName = r.GetString(3),
-                             Doctor = new DoctorDto
-                             {
-                                 Id = r.GetInt32(0),
-                                 FullName = r.GetString(1),
-                                 Specialization = r.IsDBNull(2) ? null : r.GetString(2)
-                             }
-                         })
-                         .GroupBy(x => x.GroupName, StringComparer.OrdinalIgnoreCase)
-                         .Select(g => new DoctorGroupDto
-                         {
-                             Specialization = g.Key,
-                             Doctors = g.Select(x => x.Doctor).ToList()
-                         })
-                         .ToList();
+            return rows.GroupBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
+                       .Select(g => new DoctorGroupDto
+                       {
+                           Specialization = g.Key,
+                           Doctors = g.Select(r => new DoctorDto
+                           {
+                               Id = r.Id,
+                               FullName = r.FullName,
+                               Specialization = r.Specialization
+                           }).ToList()
+                       })
+                       .ToList();
         }
 
-        public async Task<Doctor?> GetByIdAsync(int id)
+        public async Task<bool> ExistsAsync(int id)
         {
-            var sql = $"SELECT {SelectColumns} FROM dbo.Doctors WHERE Id = @Id;";
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.Doctors WHERE Id = :Id
+                ) THEN 1 ELSE 0 END AS Found;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Id", SqlDbType.Int).Value = id;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
-            await using var reader = await command.ExecuteReaderAsync();
-            return await reader.ReadAsync() ? Map(reader) : null;
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
         }
 
-        private static Doctor Map(SqlDataReader reader)
+        public async Task<bool> HasStatusAsync(int id, int status)
         {
-            var specOrdinal = reader.GetOrdinal("Specialization");
-            var modOrdinal = reader.GetOrdinal("ModificationTime");
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.Doctors WHERE Id = :Id AND Status = :Status
+                ) THEN 1 ELSE 0 END AS Found;";
 
-            return new Doctor
-            {
-                Id = reader.GetInt32(reader.GetOrdinal("Id")),
-                FullName = reader.GetString(reader.GetOrdinal("FullName")),
-                Specialization = reader.IsDBNull(specOrdinal) ? null : reader.GetString(specOrdinal),
-                Status = reader.GetInt32(reader.GetOrdinal("Status")),
-                CreationTime = reader.GetDateTime(reader.GetOrdinal("CreationTime")),
-                ModificationTime = reader.IsDBNull(modOrdinal) ? null : reader.GetDateTime(modOrdinal)
-            };
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int32)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
+
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
+        }
+
+        // One row of the grouped dropdown query (aliases = property names)
+        private sealed class DoctorGroupRow
+        {
+            public int Id { get; set; }
+            public string? FullName { get; set; }
+            public string? Specialization { get; set; }
+            public string GroupName { get; set; } = string.Empty;
+        }
+
+        // EXISTS check: 1 = found, 0 = not found
+        private sealed class ExistsRow
+        {
+            public int Found { get; set; }
         }
     }
 }

@@ -14,7 +14,7 @@ namespace HospitalManagement.Services
         Task<IEnumerable<RegistryDropdownDto>> GetAdmittedDropdownAsync();
         Task CreateAsync(PatientRegistryCreateDto dto);
         Task<ReleaseBillDto> GetReleaseBillAsync(long id, string? releaseDate);
-        Task<PatientRegistryDto> ReleaseAsync(long id, PatientRegistryReleaseDto dto);
+        Task ReleaseAsync(long id, PatientRegistryReleaseDto dto);
     }
 
     public class PatientRegistryService : IPatientRegistryService
@@ -53,14 +53,6 @@ namespace HospitalManagement.Services
         public Task<IEnumerable<RegistryDropdownDto>> GetAdmittedDropdownAsync()
             => _registryRepository.GetDropdownByStatusAsync((int)RegistryStatus.Admitted);
 
-        // Reads a saved registry back (with patient/doctor names) after Create / Release
-        private async Task<PatientRegistryDto> GetByIdAsync(long id)
-        {
-            var registry = await _registryRepository.GetByIdAsync(id)
-                ?? throw new NotFoundException($"Patient registry with id {id} was not found.");
-            return ToDto(registry);
-        }
-
         public async Task CreateAsync(PatientRegistryCreateDto dto)
         {
             var registry = await ValidateAsync(dto);
@@ -86,7 +78,7 @@ namespace HospitalManagement.Services
             return BuildBill(registry, release!.Value);
         }
 
-        public async Task<PatientRegistryDto> ReleaseAsync(long id, PatientRegistryReleaseDto dto)
+        public async Task ReleaseAsync(long id, PatientRegistryReleaseDto dto)
         {
             var registry = await GetAdmittedRegistryAsync(id);
 
@@ -122,19 +114,20 @@ namespace HospitalManagement.Services
 
             if (!updated)
                 throw SingleError("request", "This patient has already been released.");
-
-            return await GetByIdAsync(id);
         }
 
+        // Exists? Admitted? are true/false checks; then the row is read for the bill
+        // (admit date, fees, paid, tests total).
         private async Task<PatientRegistry> GetAdmittedRegistryAsync(long id)
         {
-            var registry = await _registryRepository.GetByIdAsync(id)
-                ?? throw new NotFoundException($"Patient registry with id {id} was not found.");
+            if (!await _registryRepository.ExistsAsync(id))
+                throw new NotFoundException($"Patient registry with id {id} was not found.");
 
-            if (registry.Status != (int)RegistryStatus.Admitted)
+            if (!await _registryRepository.HasStatusAsync(id, (int)RegistryStatus.Admitted))
                 throw SingleError("request", "This patient has already been released.");
 
-            return registry;
+            return await _registryRepository.GetByIdAsync(id)
+                ?? throw new NotFoundException($"Patient registry with id {id} was not found.");
         }
 
         /// <summary>
@@ -275,7 +268,7 @@ namespace HospitalManagement.Services
             {
                 Add(nameof(dto.PatientId), "Patient is required.");
             }
-            else if (await _patientRepository.GetByIdAsync(dto.PatientId.Value) is null)
+            else if (!await _patientRepository.ExistsAsync(dto.PatientId.Value))
             {
                 Add(nameof(dto.PatientId), "Selected patient does not exist.");
             }
@@ -315,13 +308,13 @@ namespace HospitalManagement.Services
             {
                 Add(nameof(dto.DoctorId), "Doctor in charge is required.");
             }
-            else
+            else if (!await _doctorRepository.ExistsAsync(dto.DoctorId.Value))
             {
-                var doctor = await _doctorRepository.GetByIdAsync(dto.DoctorId.Value);
-                if (doctor is null)
-                    Add(nameof(dto.DoctorId), "Selected doctor does not exist.");
-                else if (doctor.Status != (int)DoctorStatus.Active)
-                    Add(nameof(dto.DoctorId), "Selected doctor is not active.");
+                Add(nameof(dto.DoctorId), "Selected doctor does not exist.");
+            }
+            else if (!await _doctorRepository.HasStatusAsync(dto.DoctorId.Value, (int)DoctorStatus.Active))
+            {
+                Add(nameof(dto.DoctorId), "Selected doctor is not active.");
             }
 
             // Cabin: required, max 50, valid format, not occupied

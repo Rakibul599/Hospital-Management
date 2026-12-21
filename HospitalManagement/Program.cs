@@ -2,6 +2,7 @@ using HospitalManagement.Data;
 using HospitalManagement.Middleware;
 using HospitalManagement.Repositories;
 using HospitalManagement.Services;
+using NHibernate;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -13,8 +14,10 @@ builder.Services.AddControllersWithViews()
         options.SuppressModelStateInvalidFilter = true;
     });
 
-// Database (raw SQL via ADO.NET)
-builder.Services.AddSingleton<IDbConnectionFactory, SqlConnectionFactory>();
+// Database: NHibernate. One session factory for the app, one session per request
+// (repositories run raw SQL through IQuery + SetResultTransformer)
+builder.Services.AddSingleton(sp => NHibernateSessionFactory.Build(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddScoped(sp => sp.GetRequiredService<ISessionFactory>().OpenSession());
 
 // Repositories
 builder.Services.AddScoped<IPatientRepository, PatientRepository>();

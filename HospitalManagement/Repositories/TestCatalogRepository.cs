@@ -1,8 +1,8 @@
-using System.Data;
-using HospitalManagement.Data;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
-using Microsoft.Data.SqlClient;
+using NHibernate;
+using NHibernate.Transform;
+using ISession = NHibernate.ISession;
 
 namespace HospitalManagement.Repositories
 {
@@ -14,19 +14,28 @@ namespace HospitalManagement.Repositories
         /// tests by SortOrder, TestName inside a group.
         /// </summary>
         Task<IEnumerable<TestCategoryGroupDto>> GetByStatusGroupedAsync(int status, string otherGroup);
+        /// <summary>Full catalog row: only where its data is needed (the test price).</summary>
         Task<TestCatalog?> GetByIdAsync(int id);
+        /// <summary>True if a test with this id exists (validation only).</summary>
+        Task<bool> ExistsAsync(int id);
+        /// <summary>True if the test exists and has this status (validation only).</summary>
+        Task<bool> HasStatusAsync(int id, int status);
     }
 
+    /// <summary>
+    /// TestCatalog data access: raw SQL through NHibernate IQuery; rows become objects
+    /// with SetResultTransformer(AliasToBean), so column aliases match property names.
+    /// </summary>
     public class TestCatalogRepository : ITestCatalogRepository
     {
         private const string SelectColumns =
             "Id, TestName, TestAmount, Category, SortOrder, Status, CreationTime, ModificationTime";
 
-        private readonly IDbConnectionFactory _connectionFactory;
+        private readonly ISession _session;
 
-        public TestCatalogRepository(IDbConnectionFactory connectionFactory)
+        public TestCatalogRepository(ISession session)
         {
-            _connectionFactory = connectionFactory;
+            _session = session;
         }
 
         public async Task<IEnumerable<TestCategoryGroupDto>> GetByStatusGroupedAsync(int status, string otherGroup)
@@ -35,70 +44,96 @@ namespace HospitalManagement.Repositories
             const string sql = @"
                 WITH T AS (
                     SELECT  Id, TestName, TestAmount, SortOrder,
-                            ISNULL(NULLIF(LTRIM(RTRIM(Category)), N''), @OtherGroup) AS GroupKey
+                            ISNULL(NULLIF(LTRIM(RTRIM(Category)), N''), :OtherGroup) AS GroupKey
                     FROM    dbo.TestCatalog
-                    WHERE   Status = @Status
+                    WHERE   Status = :Status
                 )
                 SELECT  Id, TestName, TestAmount,
                         FIRST_VALUE(GroupKey) OVER (PARTITION BY GroupKey ORDER BY SortOrder, TestName) AS GroupName
                 FROM    T
-                ORDER BY CASE WHEN GroupKey = @OtherGroup THEN 1 ELSE 0 END,
+                ORDER BY CASE WHEN GroupKey = :OtherGroup THEN 1 ELSE 0 END,
                          MIN(SortOrder) OVER (PARTITION BY GroupKey),
                          GroupKey,
                          SortOrder,
                          TestName;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Status", SqlDbType.Int).Value = status;
-            command.Parameters.Add("@OtherGroup", SqlDbType.NVarChar, 50).Value = otherGroup;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetParameter("OtherGroup", otherGroup, NHibernateUtil.String)
+                .SetResultTransformer(Transformers.AliasToBean<TestGroupRow>());
 
-            await using var reader = await command.ExecuteReaderAsync();
+            var rows = await query.ListAsync<TestGroupRow>();
 
             // GroupBy keeps the SQL order: groups in order of their first row, tests in row order.
-            // The final ToList() reads every row before the reader is closed.
-            return reader.Cast<IDataRecord>()
-                         .Select(r => new
-                         {
-                             GroupName = r.GetString(3),
-                             Test = new TestCatalogDto
-                             {
-                                 Id = r.GetInt32(0),
-                                 TestName = r.GetString(1),
-                                 TestAmount = r.GetDecimal(2)
-                             }
-                         })
-                         .GroupBy(x => x.GroupName, StringComparer.OrdinalIgnoreCase)
-                         .Select(g => new TestCategoryGroupDto
-                         {
-                             Category = g.Key,
-                             Tests = g.Select(x => x.Test).ToList()
-                         })
-                         .ToList();
+            return rows.GroupBy(r => r.GroupName, StringComparer.OrdinalIgnoreCase)
+                       .Select(g => new TestCategoryGroupDto
+                       {
+                           Category = g.Key,
+                           Tests = g.Select(r => new TestCatalogDto
+                           {
+                               Id = r.Id,
+                               TestName = r.TestName,
+                               TestAmount = r.TestAmount
+                           }).ToList()
+                       })
+                       .ToList();
         }
 
         public async Task<TestCatalog?> GetByIdAsync(int id)
         {
-            var sql = $"SELECT {SelectColumns} FROM dbo.TestCatalog WHERE Id = @Id;";
+            var sql = $"SELECT {SelectColumns} FROM dbo.TestCatalog WHERE Id = :Id;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Id", SqlDbType.Int).Value = id;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<TestCatalog>());
 
-            await using var reader = await command.ExecuteReaderAsync();
-            return await reader.ReadAsync() ? Map(reader) : null;
+            return await query.UniqueResultAsync<TestCatalog?>();
         }
 
-        private static TestCatalog Map(SqlDataReader reader) => new()
+        public async Task<bool> ExistsAsync(int id)
         {
-            Id = reader.GetInt32(reader.GetOrdinal("Id")),
-            TestName = reader.GetString(reader.GetOrdinal("TestName")),
-            TestAmount = reader.GetDecimal(reader.GetOrdinal("TestAmount")),
-            Category = reader.IsDBNull(reader.GetOrdinal("Category")) ? null : reader.GetString(reader.GetOrdinal("Category")),
-            SortOrder = reader.GetInt32(reader.GetOrdinal("SortOrder")),
-            Status = reader.GetInt32(reader.GetOrdinal("Status")),
-            CreationTime = reader.GetDateTime(reader.GetOrdinal("CreationTime")),
-            ModificationTime = reader.GetDateTime(reader.GetOrdinal("ModificationTime"))
-        };
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.TestCatalog WHERE Id = :Id
+                ) THEN 1 ELSE 0 END AS Found;";
+
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
+
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
+        }
+
+        public async Task<bool> HasStatusAsync(int id, int status)
+        {
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.TestCatalog WHERE Id = :Id AND Status = :Status
+                ) THEN 1 ELSE 0 END AS Found;";
+
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int32)
+                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
+
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
+        }
+
+        // One row of the grouped dropdown query (aliases = property names)
+        private sealed class TestGroupRow
+        {
+            public int Id { get; set; }
+            public string TestName { get; set; } = string.Empty;
+            public decimal TestAmount { get; set; }
+            public string GroupName { get; set; } = string.Empty;
+        }
+
+        // EXISTS check: 1 = found, 0 = not found
+        private sealed class ExistsRow
+        {
+            public int Found { get; set; }
+        }
     }
 }

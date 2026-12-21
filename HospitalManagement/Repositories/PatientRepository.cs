@@ -1,9 +1,9 @@
-using System.Data;
-using HospitalManagement.Data;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
 using HospitalManagement.Models.Enums;
-using Microsoft.Data.SqlClient;
+using NHibernate;
+using NHibernate.Transform;
+using ISession = NHibernate.ISession;
 
 namespace HospitalManagement.Repositories
 {
@@ -11,134 +11,131 @@ namespace HospitalManagement.Repositories
     {
         Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync();
         Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search);
-        Task<Patient?> GetByIdAsync(long id);
+        /// <summary>True if a patient with this id exists (validation only; no row is read).</summary>
+        Task<bool> ExistsAsync(long id);
         Task InsertAsync(Patient patient);
     }
+
+    /// <summary>
+    /// Patient data access: raw SQL through NHibernate IQuery; rows become objects
+    /// with SetResultTransformer(AliasToBean), so column aliases match property names.
+    /// </summary>
     public class PatientRepository : IPatientRepository
     {
-        //private const string SelectColumns = @"
-        //    Id, FullName, Age, Gender, BloodGroup, Phone, Address,
-        //    EmergencyContract, CreationTime, ModificationTime";
+        // Patient List search: code (P0001), name, phone, address or emergency contact.
+        // :Search is "%text%" (LIKE wildcards escaped) or NULL for no search.
+        private const string SearchWhere = @"
+            WHERE  :Search IS NULL
+               OR  'P' + FORMAT(Id, '0000') LIKE :Search
+               OR  FullName LIKE :Search
+               OR  Phone LIKE :Search
+               OR  Address LIKE :Search
+               OR  EmergencyContract LIKE :Search";
 
-        private readonly IDbConnectionFactory _connectionFactory;
+        private readonly ISession _session;
 
-        public PatientRepository(IDbConnectionFactory connectionFactory)
+        public PatientRepository(ISession session)
         {
-            _connectionFactory = connectionFactory;
+            _session = session;
         }
 
         /// <summary>
         /// Patient Registry dropdown: only the 3 columns it shows (code is built from Id).
         /// Patients already released (or released as deceased) are left out.
-        /// Note: LINQ over the reader reads rows synchronously (reader.Read(), not ReadAsync()).
         /// </summary>
         public async Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync()
         {
+            //const string sql = @"
+            //    SELECT p.Id, p.FullName, p.Age
+            //    FROM   dbo.Patient p
+            //    WHERE  NOT EXISTS (
+            //               SELECT 1 FROM dbo.PatientRegistry r
+            //               WHERE  r.PatientId = p.Id
+            //                 AND  r.Status IN (:Released, :Deceased))
+            //    ORDER BY p.Id;";
             const string sql = @"
                 SELECT p.Id, p.FullName, p.Age
                 FROM   dbo.Patient p
-                WHERE  NOT EXISTS (
-                           SELECT 1 FROM dbo.PatientRegistry r
-                           WHERE  r.PatientId = p.Id
-                             AND  r.Status IN (@Released, @Deceased))
+                LEFT JOIN dbo.PatientRegistry r
+                        ON r.PatientId = p.Id
+                        AND r.Status IN (:Released,:Deceased)
+                WHERE r.PatientId IS NULL
                 ORDER BY p.Id;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Released", SqlDbType.Int).Value = (int)RegistryStatus.Released;
-            command.Parameters.Add("@Deceased", SqlDbType.Int).Value = (int)RegistryStatus.Deceased;
-            await using var reader = await command.ExecuteReaderAsync();
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Released", (int)RegistryStatus.Released, NHibernateUtil.Int32)
+                .SetParameter("Deceased", (int)RegistryStatus.Deceased, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<PatientDropdownDto>());
 
-            // ToList() is required: it reads every row now, before the reader and
-            // connection are closed at the end of this method.
-            return reader.Cast<IDataRecord>()
-                         .Select(r =>
-                         {
-                             var id = r.GetInt64(0);
-                             return new PatientDropdownDto
-                             {
-                                 Id = id,
-                                 PatientCode = $"P{id:D4}",
-                                 FullName = r.GetString(1),
-                                 Age = r.GetInt32(2)
-                             };
-                         })
-                         .ToList();
+            var rows = await query.ListAsync<PatientDropdownDto>();
+            foreach (var p in rows)
+                p.PatientCode = $"P{p.Id:D4}";
+
+            return rows;
         }
 
         /// <summary>
         /// One page of the Patient List (OFFSET/FETCH). A page past the end is
-        /// moved back to the last page in SQL, so "load last page" works too.
-        /// Result set 1: TotalCount (matching rows) + the page actually used +
-        /// AllCount (every patient). Result set 2: the rows.
-        /// search (optional) matches code (P0001), name, phone, address or emergency contact.
+        /// moved back to the last page, so "load last page" works too.
+        /// Query 1: counts. Query 2: the rows of the page.
         /// </summary>
         public async Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search)
         {
-            const string sql = @"
-                DECLARE @Matching TABLE (Id BIGINT PRIMARY KEY);
-                INSERT INTO @Matching (Id)
-                SELECT Id
-                FROM   dbo.Patient
-                WHERE  @Search IS NULL
-                   OR  'P' + FORMAT(Id, '0000') LIKE @Search
-                   OR  FullName LIKE @Search
-                   OR  Phone LIKE @Search
-                   OR  Address LIKE @Search
-                   OR  EmergencyContract LIKE @Search;
-
-                DECLARE @Total INT = (SELECT COUNT(*) FROM @Matching);
-                DECLARE @LastPage INT = CASE WHEN @Total = 0 THEN 1
-                                             ELSE (@Total + @PageSize - 1) / @PageSize END;
-                IF @Page > @LastPage SET @Page = @LastPage;
-
-                SELECT @Total AS TotalCount, @Page AS Page,
-                       (SELECT COUNT(*) FROM dbo.Patient) AS AllCount;
-
-                SELECT p.Id, p.FullName, p.Age, p.Gender, p.BloodGroup, p.Phone, p.Address, p.EmergencyContract
-                FROM   dbo.Patient p
-                JOIN   @Matching m ON m.Id = p.Id
-                ORDER BY p.Id
-                OFFSET (@Page - 1) * @PageSize ROWS
-                FETCH NEXT @PageSize ROWS ONLY;";
-
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Page", SqlDbType.Int).Value = page;
-            command.Parameters.Add("@PageSize", SqlDbType.Int).Value = pageSize;
             // "%text%" with LIKE wildcards in the text escaped ([, %, _ are literal)
-            command.Parameters.Add("@Search", SqlDbType.NVarChar, 102).Value =
-                string.IsNullOrEmpty(search)
-                    ? DBNull.Value
-                    : "%" + search.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
+            var like = string.IsNullOrEmpty(search)
+                ? null
+                : "%" + search.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
 
-            await using var reader = await command.ExecuteReaderAsync();
+            // 1) Matching rows + all rows
+            IQuery countQuery = _session.CreateSQLQuery(@"
+                    SELECT COUNT(*) AS TotalCount,
+                           (SELECT COUNT(*) FROM dbo.Patient) AS AllCount
+                    FROM   dbo.Patient" + SearchWhere + ";")
+                .SetParameter("Search", like, NHibernateUtil.String)
+                .SetResultTransformer(Transformers.AliasToBean<CountRow>());
 
-            await reader.ReadAsync();
-            var result = new PagedResult<PatientDto>
+            var counts = await countQuery.UniqueResultAsync<CountRow>();
+
+            var lastPage = counts.TotalCount == 0 ? 1 : (counts.TotalCount + pageSize - 1) / pageSize;
+            if (page > lastPage) page = lastPage;
+
+            // 2) The rows of that page
+            IQuery pageQuery = _session.CreateSQLQuery(@"
+                    SELECT Id, FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract
+                    FROM   dbo.Patient" + SearchWhere + @"
+                    ORDER BY Id
+                    OFFSET :Skip ROWS
+                    FETCH NEXT :Take ROWS ONLY;")
+                .SetParameter("Search", like, NHibernateUtil.String)
+                .SetParameter("Skip", (page - 1) * pageSize, NHibernateUtil.Int32)
+                .SetParameter("Take", pageSize, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<Patient>());
+
+            var rows = await pageQuery.ListAsync<Patient>();
+
+            return new PagedResult<PatientDto>
             {
-                TotalCount = reader.GetInt32(0),
-                Page = reader.GetInt32(1),
+                Items = rows.Select(ToDto).ToList(),
+                Page = page,
                 PageSize = pageSize,
-                AllCount = reader.GetInt32(2)
+                TotalCount = counts.TotalCount,
+                AllCount = counts.AllCount
             };
-
-            await reader.NextResultAsync();
-            result.Items = reader.Cast<IDataRecord>().Select(MapToDto).ToList();
-
-            return result;
         }
 
-        public async Task<Patient?> GetByIdAsync(long id)
+        public async Task<bool> ExistsAsync(long id)
         {
-            var sql = $"SELECT * FROM dbo.Patient WHERE Id = @Id;";
+            const string sql = @"
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.Patient WHERE Id = :Id
+                ) THEN 1 ELSE 0 END AS Found;";
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Id", SqlDbType.BigInt).Value = id;
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Id", id, NHibernateUtil.Int64)
+                .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
-            await using var reader = await command.ExecuteReaderAsync();
-            return await reader.ReadAsync() ? Map(reader) : null;
+            var row = await query.UniqueResultAsync<ExistsRow>();
+            return row.Found == 1;
         }
 
         public async Task InsertAsync(Patient patient)
@@ -147,72 +144,47 @@ namespace HospitalManagement.Repositories
                 INSERT INTO dbo.Patient
                     (FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract, CreationTime, ModificationTime)
                 VALUES
-                    (@FullName, @Age, @Gender, @BloodGroup, @Phone, @Address, @EmergencyContract, GETDATE(), GETDATE())";
+                    (:FullName, :Age, :Gender, :BloodGroup, :Phone, :Address, :EmergencyContract, GETDATE(), GETDATE());";
 
-               
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("FullName", patient.FullName, NHibernateUtil.String)
+                .SetParameter("Age", patient.Age, NHibernateUtil.Int32)
+                .SetParameter("Gender", patient.Gender, NHibernateUtil.Int32)
+                .SetParameter("BloodGroup", patient.BloodGroup, NHibernateUtil.Int32)
+                .SetParameter("Phone", patient.Phone, NHibernateUtil.AnsiString)
+                .SetParameter("Address", patient.Address, NHibernateUtil.AnsiString)
+                .SetParameter("EmergencyContract", patient.EmergencyContract, NHibernateUtil.AnsiString);
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-
-            command.Parameters.Add("@FullName", SqlDbType.NVarChar, 60).Value = patient.FullName;
-            command.Parameters.Add("@Age", SqlDbType.Int).Value = patient.Age;
-            command.Parameters.Add("@Gender", SqlDbType.Int).Value = patient.Gender;
-            command.Parameters.Add("@BloodGroup", SqlDbType.Int).Value = (object?)patient.BloodGroup ?? DBNull.Value;
-            command.Parameters.Add("@Phone", SqlDbType.VarChar, 20).Value = (object?)patient.Phone ?? DBNull.Value;
-            command.Parameters.Add("@Address", SqlDbType.VarChar, 150).Value = (object?)patient.Address ?? DBNull.Value;
-            command.Parameters.Add("@EmergencyContract", SqlDbType.VarChar, 20).Value = (object?)patient.EmergencyContract ?? DBNull.Value;
-
-             await command.ExecuteNonQueryAsync();
-            
+            await query.ExecuteUpdateAsync();
         }
 
-        private static Patient Map(SqlDataReader reader) => new()
+        // Patient row → PatientDto (display values: P0001, "Male", "B+")
+        private static PatientDto ToDto(Patient p) => new()
         {
-            Id = reader.GetInt64(reader.GetOrdinal("Id")),
-            FullName = reader.GetString(reader.GetOrdinal("FullName")),
-            Age = reader.GetInt32(reader.GetOrdinal("Age")),
-            Gender = reader.GetInt32(reader.GetOrdinal("Gender")),
-            BloodGroup = GetNullableInt(reader, "BloodGroup"),
-            Phone = GetNullableString(reader, "Phone"),
-            Address = GetNullableString(reader, "Address"),
-            EmergencyContract = GetNullableString(reader, "EmergencyContract"),
-            CreationTime = reader.GetDateTime(reader.GetOrdinal("CreationTime")),
-            ModificationTime = reader.GetDateTime(reader.GetOrdinal("ModificationTime"))
+            Id = p.Id,
+            PatientCode = $"P{p.Id:D4}",
+            FullName = p.FullName ?? string.Empty,
+            Age = p.Age,
+            Gender = Enum.IsDefined(typeof(Gender), p.Gender) ? ((Gender)p.Gender).ToString() : string.Empty,
+            BloodGroup = p.BloodGroup is int bg && Enum.IsDefined(typeof(BloodGroup), bg)
+                ? ((BloodGroup)bg).ToDisplay()
+                : null,
+            Phone = p.Phone,
+            Address = p.Address,
+            EmergencyContract = p.EmergencyContract
         };
 
-        // Row → PatientDto (display values: P0001, "Male", "B+")
-        private static PatientDto MapToDto(IDataRecord reader)
+        // Counts for the pager (aliases = property names)
+        private sealed class CountRow
         {
-            var id = reader.GetInt64(reader.GetOrdinal("Id"));
-            var gender = reader.GetInt32(reader.GetOrdinal("Gender"));
-            var bloodGroup = GetNullableInt(reader, "BloodGroup");
-
-            return new PatientDto
-            {
-                Id = id,
-                PatientCode = $"P{id:D4}",
-                FullName = reader.GetString(reader.GetOrdinal("FullName")),
-                Age = reader.GetInt32(reader.GetOrdinal("Age")),
-                Gender = Enum.IsDefined(typeof(Gender), gender) ? ((Gender)gender).ToString() : string.Empty,
-                BloodGroup = bloodGroup is int bg && Enum.IsDefined(typeof(BloodGroup), bg)
-                    ? ((BloodGroup)bg).ToDisplay()
-                    : null,
-                Phone = GetNullableString(reader, "Phone"),
-                Address = GetNullableString(reader, "Address"),
-                EmergencyContract = GetNullableString(reader, "EmergencyContract")
-            };
+            public int TotalCount { get; set; }
+            public int AllCount { get; set; }
         }
 
-        private static int? GetNullableInt(IDataRecord reader, string column)
+        // EXISTS check: 1 = found, 0 = not found
+        private sealed class ExistsRow
         {
-            var ordinal = reader.GetOrdinal(column);
-            return reader.IsDBNull(ordinal) ? null : reader.GetInt32(ordinal);
-        }
-
-        private static string? GetNullableString(IDataRecord reader, string column)
-        {
-            var ordinal = reader.GetOrdinal(column);
-            return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+            public int Found { get; set; }
         }
     }
 }

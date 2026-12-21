@@ -56,34 +56,48 @@ namespace HospitalManagement.Services
                 list.Add(message);
             }
 
-            // Patient registry: required, must exist, patient must still be admitted
+            // Patient registry: required, must exist, patient must still be admitted (true/false checks).
+            // Only an admitted registry is read, for its admit date (test date check below).
             PatientRegistry? registry = null;
-            if (dto.RegistryId is null)
+            if (dto.RegistryId is not long registryId)
             {
                 Add(nameof(dto.RegistryId), "Patient registry is required.");
             }
+            else if (!await _registryRepository.ExistsAsync(registryId))
+            {
+                Add(nameof(dto.RegistryId), "Selected patient registry does not exist.");
+            }
+            else if (!await _registryRepository.HasStatusAsync(registryId, (int)RegistryStatus.Admitted))
+            {
+                Add(nameof(dto.RegistryId), "Tests can be added only for admitted patients.");
+            }
             else
             {
-                registry = await _registryRepository.GetByIdAsync(dto.RegistryId.Value);
-                if (registry is null)
+                registry = await _registryRepository.GetByIdAsync(registryId);
+                if (registry is null)   // removed between the two reads
                     Add(nameof(dto.RegistryId), "Selected patient registry does not exist.");
-                else if (registry.Status != (int)RegistryStatus.Admitted)
-                    Add(nameof(dto.RegistryId), "Tests can be added only for admitted patients.");
             }
 
-            // Test: required, must exist and be active
+            // Test: required, must exist and be active (true/false checks).
+            // Only an active test is read, for its price (the amount always comes from the catalog).
             TestCatalog? catalog = null;
-            if (dto.TestId is null)
+            if (dto.TestId is not int testId)
             {
                 Add(nameof(dto.TestId), "Test name is required.");
             }
+            else if (!await _testCatalogRepository.ExistsAsync(testId))
+            {
+                Add(nameof(dto.TestId), "Selected test does not exist.");
+            }
+            else if (!await _testCatalogRepository.HasStatusAsync(testId, (int)TestCatalogStatus.Active))
+            {
+                Add(nameof(dto.TestId), "Selected test is not available.");
+            }
             else
             {
-                catalog = await _testCatalogRepository.GetByIdAsync(dto.TestId.Value);
-                if (catalog is null)
+                catalog = await _testCatalogRepository.GetByIdAsync(testId);
+                if (catalog is null)   // removed between the two reads
                     Add(nameof(dto.TestId), "Selected test does not exist.");
-                else if (catalog.Status != (int)TestCatalogStatus.Active)
-                    Add(nameof(dto.TestId), "Selected test is not available.");
             }
 
             // Test date: required, valid, not before admit date, not in the future
@@ -111,7 +125,7 @@ namespace HospitalManagement.Services
 
             return new MedicalTest
             {
-                RegistryId = registry!.Id,
+                RegistryId = dto.RegistryId!.Value,
                 TestId = catalog!.Id,
                 TestDate = testDate.Date,
                 TestAmount = catalog.TestAmount,   // price always from the catalog

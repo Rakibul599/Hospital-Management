@@ -1,21 +1,21 @@
-using System.Data;
-using HospitalManagement.Data;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Entities;
 using HospitalManagement.Services;
-using Microsoft.Data.SqlClient;
+using NHibernate;
+using NHibernate.Transform;
+using ISession = NHibernate.ISession;
 
 namespace HospitalManagement.Repositories
 {
     public interface IMedicalTestRepository
     {
         Task<IEnumerable<MedicalTestDto>> GetAllAsync();
-        Task<MedicalTestDto?> GetByIdAsync(long id);
         Task<long> InsertAsync(MedicalTest test);
     }
 
     /// <summary>
-    /// MedicalTests data access using raw, parameterized SQL (ADO.NET).
+    /// MedicalTests data access: raw SQL through NHibernate IQuery; rows become
+    /// MedicalTest objects with SetResultTransformer(AliasToBean), then display DTOs.
     /// </summary>
     public class MedicalTestRepository : IMedicalTestRepository
     {
@@ -29,87 +29,55 @@ namespace HospitalManagement.Repositories
                     INNER JOIN dbo.Patient         p ON p.Id = r.PatientId
                     INNER JOIN dbo.TestCatalog     c ON c.Id = m.TestId";
 
-        private readonly IDbConnectionFactory _connectionFactory;
+        private readonly ISession _session;
 
-        public MedicalTestRepository(IDbConnectionFactory connectionFactory)
+        public MedicalTestRepository(ISession session)
         {
-            _connectionFactory = connectionFactory;
+            _session = session;
         }
 
-        // Rows are read with LINQ (no loop written here). ToList() reads every row
-        // before the reader/connection are closed. LINQ reads rows synchronously.
         public async Task<IEnumerable<MedicalTestDto>> GetAllAsync()
         {
-            var sql = SelectWithJoins + " ORDER BY m.Id;";
+            IQuery query = _session.CreateSQLQuery(SelectWithJoins + " ORDER BY m.Id;")
+                .SetResultTransformer(Transformers.AliasToBean<MedicalTest>());
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            await using var reader = await command.ExecuteReaderAsync();
-
-            return reader.Cast<IDataRecord>().Select(MapToDto).ToList();
-        }
-
-        public async Task<MedicalTestDto?> GetByIdAsync(long id)
-        {
-            var sql = SelectWithJoins + " WHERE m.Id = @Id;";
-
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-            command.Parameters.Add("@Id", SqlDbType.BigInt).Value = id;
-
-            await using var reader = await command.ExecuteReaderAsync();
-            return await reader.ReadAsync() ? MapToDto(reader) : null;
+            var rows = await query.ListAsync<MedicalTest>();
+            return rows.Select(ToDto).ToList();
         }
 
         public async Task<long> InsertAsync(MedicalTest test)
         {
+            // OUTPUT returns the new Id in the same statement
             const string sql = @"
                 INSERT INTO dbo.MedicalTests
                     (RegistryId, TestId, TestDate, TestAmount, ResultRemarks, CreationTime)
+                OUTPUT INSERTED.Id
                 VALUES
-                    (@RegistryId, @TestId, @TestDate, @TestAmount, @ResultRemarks, GETDATE());
+                    (:RegistryId, :TestId, :TestDate, :TestAmount, :ResultRemarks, GETDATE());";
 
-                SELECT CAST(SCOPE_IDENTITY() AS BIGINT);";
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("RegistryId", test.RegistryId, NHibernateUtil.Int64)
+                .SetParameter("TestId", test.TestId, NHibernateUtil.Int32)
+                .SetParameter("TestDate", test.TestDate.Date, NHibernateUtil.Date)
+                .SetParameter("TestAmount", test.TestAmount, NHibernateUtil.Decimal)
+                .SetParameter("ResultRemarks", test.ResultRemarks, NHibernateUtil.String);
 
-            await using var connection = await _connectionFactory.CreateOpenConnectionAsync();
-            await using var command = new SqlCommand(sql, connection);
-
-            command.Parameters.Add("@RegistryId", SqlDbType.BigInt).Value = test.RegistryId;
-            command.Parameters.Add("@TestId", SqlDbType.Int).Value = test.TestId;
-            command.Parameters.Add("@TestDate", SqlDbType.Date).Value = test.TestDate.Date;
-
-            var amount = command.Parameters.Add("@TestAmount", SqlDbType.Decimal);
-            amount.Precision = 10;
-            amount.Scale = 2;
-            amount.Value = test.TestAmount;
-
-            command.Parameters.Add("@ResultRemarks", SqlDbType.NVarChar, 250).Value =
-                (object?)test.ResultRemarks ?? DBNull.Value;
-
-            var newId = await command.ExecuteScalarAsync();
-            return Convert.ToInt64(newId);
+            return await query.UniqueResultAsync<long>();
         }
 
         // Row → MedicalTestDto (display values: T0001, H0001, "20 Dec 2026")
-        private static MedicalTestDto MapToDto(IDataRecord reader)
+        private static MedicalTestDto ToDto(MedicalTest m) => new()
         {
-            var id = reader.GetInt64(reader.GetOrdinal("Id"));
-            var registryId = reader.GetInt64(reader.GetOrdinal("RegistryId"));
-            var remarksOrdinal = reader.GetOrdinal("ResultRemarks");
-
-            return new MedicalTestDto
-            {
-                Id = id,
-                TestCode = $"T{id:D4}",
-                RegistryId = registryId,
-                RegistryCode = $"H{registryId:D4}",
-                PatientName = reader.GetString(reader.GetOrdinal("PatientName")),
-                TestId = reader.GetInt32(reader.GetOrdinal("TestId")),
-                TestName = reader.GetString(reader.GetOrdinal("TestName")),
-                TestDate = DateDisplay.Format(reader.GetDateTime(reader.GetOrdinal("TestDate")).Date),
-                TestAmount = reader.GetDecimal(reader.GetOrdinal("TestAmount")),
-                ResultRemarks = reader.IsDBNull(remarksOrdinal) ? null : reader.GetString(remarksOrdinal)
-            };
-        }
+            Id = m.Id,
+            TestCode = $"T{m.Id:D4}",
+            RegistryId = m.RegistryId,
+            RegistryCode = $"H{m.RegistryId:D4}",
+            PatientName = m.PatientName ?? string.Empty,
+            TestId = m.TestId,
+            TestName = m.TestName ?? string.Empty,
+            TestDate = DateDisplay.Format(m.TestDate.Date),
+            TestAmount = m.TestAmount,
+            ResultRemarks = m.ResultRemarks
+        };
     }
 }
