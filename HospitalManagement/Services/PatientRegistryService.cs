@@ -10,7 +10,7 @@ namespace HospitalManagement.Services
 {
     public interface IPatientRegistryService
     {
-        Task<IEnumerable<PatientRegistryDto>> GetAllAsync();
+        Task<PagedResult<PatientRegistryDto>> GetPagedAsync(PageRequest request);
         Task<IEnumerable<RegistryDropdownDto>> GetAdmittedDropdownAsync();
         Task CreateAsync(PatientRegistryCreateDto dto);
         Task<ReleaseBillDto> GetReleaseBillAsync(long id, string? releaseDate);
@@ -45,9 +45,10 @@ namespace HospitalManagement.Services
             _doctorRepository = doctorRepository;
         }
 
-        // ToDto adds the bill (days / total / due), so the entity → DTO step stays here
-        public async Task<IEnumerable<PatientRegistryDto>> GetAllAsync()
-            => (await _registryRepository.GetAllAsync()).Select(ToDto).ToList();
+        // One page of the list (paging, search, sort in SQL). ToDto adds the bill
+        // (days / total / due), so the entity → DTO step stays here.
+        public async Task<PagedResult<PatientRegistryDto>> GetPagedAsync(PageRequest request)
+            => (await _registryRepository.GetPagedAsync(request.Normalize())).Map(ToDto);
 
         // Medical Tests registry dropdown: admitted registries, 4 columns only
         public Task<IEnumerable<RegistryDropdownDto>> GetAdmittedDropdownAsync()

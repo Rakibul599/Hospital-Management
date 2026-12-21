@@ -15,28 +15,17 @@
     const $testId = $("#testId");
     const $testAmount = $("#testAmount");
 
-    // ---------- Test records list (DataTables: 10 rows per page, search, sort) ----------
-    // After a save the newest record (highest id, ORDER BY Id) is flashed and shown
-    let highlightNewest = false;
+    // ---------- Test records list (server-side DataTable: page, search, sort on the server) ----------
+    // After a save the last page is shown (by Id) and the new record, its last row, is flashed
     let highlightId = null;
 
-    const table = hm.dataTable("#medicalTestTable", {
-        // Rows come from GetAll; DataTables pages, searches and sorts them in the browser
-        ajax: function (_request, callback) {
-            $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
-                .done(function (res) {
-                    const rows = res.data || [];
-                    highlightId = highlightNewest
-                        ? rows.reduce(function (max, t) { return Math.max(max, t.id); }, 0)
-                        : null;
-                    callback({ data: rows });
-                })
-                .fail(function (xhr) {
-                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load medical tests.";
-                    highlightId = null;
-                    callback({ data: [] });
-                    hm.dtShowError(table, msg);
-                });
+    const list = hm.dtServer("#medicalTestTable", {
+        url: GET_ALL_URL,
+        errorText: "Could not load medical tests.",
+        onData: function (data, info) {
+            const items = data.items || [];
+            if (info.toLast) highlightId = items.length ? items[items.length - 1].id : null;
+            else if (!info.followUp) highlightId = null;
         },
         columns: [
             { data: "testCode", render: hm.dtText },
@@ -53,13 +42,6 @@
         language: { emptyTable: "No medical tests found.", loadingRecords: "Loading..." }
     });
 
-    // Reload the list, keep the current page; after a save go to the new record's page
-    function loadTests(showNewest) {
-        highlightNewest = !!showNewest;
-        table.ajax.reload(function () {
-            if (highlightId) hm.dtShowRow(table, function (t) { return t.id === highlightId; });
-        }, false);
-    }
 
     // ---------- Test amount (display only; the server uses the catalog price) ----------
     function showTestAmount() {
@@ -132,7 +114,7 @@
                 showTestAmount();
 
                 showAlert(res.message || "Test saved successfully.", "success");
-                loadTests(true);   // flash the record just saved
+                list.goToLastPage();   // flash the record just saved
                 $testId.trigger("focus");
             })
             .fail(function (xhr) {

@@ -40,10 +40,11 @@ namespace HospitalManagement.Controllers
         // ---------- JSON endpoints (default route: /PatientReport/{action}/{id?}) ----------
 
         // GET /PatientReport/GetReport?fromDate=2026-12-01&toDate=2026-12-31&status=10&payment=20
+        //     &page=1&pageSize=10&search=&sortBy=totalBill&sortDir=desc   (server-side DataTable)
         [HttpGet]
-        public async Task<IActionResult> GetReport([FromQuery] PatientReportFilterDto filter)
+        public async Task<IActionResult> GetReport([FromQuery] PatientReportFilterDto filter, [FromQuery] PageRequest page)
         {
-            var report = await _reportService.GetReportAsync(filter);
+            var report = await _reportService.GetReportAsync(filter, page);
             return Json(ApiResponse<PatientReportDto>.Ok(report));
         }
 

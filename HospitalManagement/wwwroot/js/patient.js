@@ -14,62 +14,19 @@
     const $btnSave = $("#btnSavePatient");
     const $alert = $("#formAlert");
 
-    // A page past the end is moved to the last page by the server
-    const LAST_PAGE = 2147483647;
-
-    let goToLastPage = false;   // set after a save: show the last page (new patient is the last row)
-    let fixingPage = false;     // a follow-up draw to the page the server actually used
     let highlightId = null;     // patient row to flash
 
-    // ---------- Patient list (DataTables, paged on the server) ----------
-    // The page size selector (10/25/50/100), search box and pager are DataTables';
-    // each change asks GetAll for just that one page.
-    const table = hm.dataTable("#patientTable", {
-        serverSide: true,
-        ordering: false,        // the server always orders by Id
-        searchDelay: 400,
-        ajax: function (request, callback) {
-            const shownPage = Math.floor(request.start / request.length) + 1;
-            const flashNewest = goToLastPage;
-            const isFollowUp = fixingPage;
-            goToLastPage = false;
-            fixingPage = false;
-            if (!flashNewest && !isFollowUp) highlightId = null;
-
-            $.ajax({
-                url: GET_ALL_URL,
-                method: "GET",
-                dataType: "json",
-                data: {
-                    page: flashNewest ? LAST_PAGE : shownPage,
-                    pageSize: request.length,
-                    search: request.search.value
-                }
-            })
-                .done(function (res) {
-                    const data = res.data || { items: [], page: 1, totalCount: 0, allCount: 0 };
-                    const items = data.items || [];
-                    if (flashNewest && items.length) highlightId = items[items.length - 1].id;
-
-                    callback({
-                        draw: request.draw,
-                        recordsTotal: data.allCount,
-                        recordsFiltered: data.totalCount,
-                        data: items
-                    });
-
-                    // The server moved us (last page after a save, or a page past the end):
-                    // move the pager there too so "Showing x to y" matches the rows
-                    if (data.page !== shownPage && !isFollowUp) {
-                        fixingPage = true;
-                        setTimeout(function () { table.page(data.page - 1).draw("page"); });
-                    }
-                })
-                .fail(function (xhr) {
-                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load patients.";
-                    callback({ draw: request.draw, recordsTotal: 0, recordsFiltered: 0, data: [] });
-                    hm.dtShowError(table, msg);
-                });
+    // ---------- Patient list (server-side DataTable) ----------
+    // Page size (10/25/50/100), search, sort and pager: each change asks
+    // GetAll for just that one page.
+    const list = hm.dtServer("#patientTable", {
+        url: GET_ALL_URL,
+        errorText: "Could not load patients.",
+        onData: function (data, info) {
+            // After a save the last page is shown: the new patient is its last row
+            const items = data.items || [];
+            if (info.toLast) highlightId = items.length ? items[items.length - 1].id : null;
+            else if (!info.followUp) highlightId = null;
         },
         columns: [
             { data: "patientCode", render: hm.dtText },
@@ -93,8 +50,7 @@
 
     // After a save: reload and show the last page with the new patient flashed
     function showNewestPatient() {
-        goToLastPage = true;
-        table.ajax.reload(null, false);
+        list.goToLastPage();
     }
 
     // ---------- Form helpers ----------

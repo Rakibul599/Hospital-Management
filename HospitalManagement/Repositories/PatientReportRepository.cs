@@ -12,7 +12,7 @@ namespace HospitalManagement.Repositories
         /// <summary>Report rows + summary cards + grand total. Bill and totals are calculated in SQL.</summary>
         Task<PatientReportDto> GetReportAsync(
             DateTime? fromDate, DateTime? toDate, int? status, bool? hasDue,
-            DateTime now, int admittedStatus, int deceasedStatus);
+            DateTime now, int admittedStatus, int deceasedStatus, PageRequest page);
 
         /// <summary>Full report of one registry (Details page), or null if it does not exist.</summary>
         Task<PatientDetailDto?> GetDetailAsync(long registryId, DateTime now);
@@ -83,19 +83,52 @@ namespace HospitalManagement.Repositories
             _session = session;
         }
 
+        // Report table search (on top of the filter): patient code (P0001) and name,
+        // registry code (H0001), diagnosis, doctor, cabin. :Search is "%text%" or NULL.
+        private const string SearchAnd = @"
+                  AND   (:Search IS NULL
+                         OR 'P' + FORMAT(PatientId, '0000') LIKE :Search
+                         OR PatientName LIKE :Search
+                         OR 'H' + FORMAT(RegistryId, '0000') LIKE :Search
+                         OR Diagnosis LIKE :Search
+                         OR DoctorName LIKE :Search
+                         OR DoctorSpecialization LIKE :Search
+                         OR CabinNo LIKE :Search)";
+
+        // Sortable report columns (DataTables column name → Report CTE column)
+        private static readonly Dictionary<string, string> SortColumns = new()
+        {
+            ["patientCode"] = "PatientId",
+            ["patientName"] = "PatientName",
+            ["age"] = "Age",
+            ["gender"] = "Gender",
+            ["registryCode"] = "RegistryId",
+            ["diagnosis"] = "Diagnosis",
+            ["doctorDisplay"] = "DoctorName",
+            ["cabinNo"] = "CabinNo",
+            ["admitDate"] = "AdmitDate",
+            ["releaseDate"] = "ReleaseDate",
+            ["statusText"] = "Status",
+            ["testCount"] = "TestCount",
+            ["testTotal"] = "TestTotal",
+            ["totalBill"] = "TotalBill",
+            ["paidAmount"] = "PaidAmount",
+            ["dueAmount"] = "DueAmount"
+        };
+
+        /// <summary>
+        /// Summary + grand total cover the whole filtered report (search does not change them).
+        /// The rows are one page of the filtered report, narrowed by the search text.
+        /// Query 1: summary / totals. Query 2: count after search (only when searching).
+        /// Query 3: the rows of the page (OFFSET/FETCH).
+        /// </summary>
         public async Task<PatientReportDto> GetReportAsync(
             DateTime? fromDate, DateTime? toDate, int? status, bool? hasDue,
-            DateTime now, int admittedStatus, int deceasedStatus)
+            DateTime now, int admittedStatus, int deceasedStatus, PageRequest page)
         {
-            // 1) The rows (only the columns the table shows)
-            const string rowsSql = ReportCte + @"
-                SELECT  RegistryId, PatientId, PatientName, Age, Gender, Diagnosis,
-                        DoctorName, DoctorSpecialization, CabinNo, AdmitDate, ReleaseDate,
-                        Status, TestCount, TestTotal, TotalBill, PaidAmount, DueAmount
-                FROM    Report" + PaymentWhere + @"
-                ORDER BY RegistryId;";
+            var like = SqlPaging.LikePattern(page.Search);
 
-            // 2) Summary cards + grand total (one row)
+            // 1) Summary cards + grand total (one row)
             const string totalsSql = ReportCte + @"
                 SELECT  COUNT(*)                                                    AS Records,
                         COUNT(DISTINCT PatientId)                                   AS TotalPatients,
@@ -108,20 +141,57 @@ namespace HospitalManagement.Repositories
                         ISNULL(SUM(DueAmount), 0)                                   AS Due
                 FROM    Report" + PaymentWhere + ";";
 
-            IQuery rowsQuery = SetFilter(_session.CreateSQLQuery(rowsSql), fromDate, toDate, status, hasDue, now)
-                .SetResultTransformer(Transformers.AliasToBean<ReportRow>());
-
             IQuery totalsQuery = SetFilter(_session.CreateSQLQuery(totalsSql), fromDate, toDate, status, hasDue, now)
                 .SetParameter("AdmittedStatus", admittedStatus, NHibernateUtil.Int32)
                 .SetParameter("DeceasedStatus", deceasedStatus, NHibernateUtil.Int32)
                 .SetResultTransformer(Transformers.AliasToBean<TotalsRow>());
 
-            var rows = await rowsQuery.ListAsync<ReportRow>();
             var t = await totalsQuery.UniqueResultAsync<TotalsRow>();
+
+            // 2) Rows left after the search (no extra query without a search)
+            var matching = t.Records;
+            if (like is not null)
+            {
+                IQuery countQuery = SetFilter(_session.CreateSQLQuery(
+                        ReportCte + @"
+                        SELECT  COUNT(*) AS TotalCount, 0 AS AllCount
+                        FROM    Report" + PaymentWhere + SearchAnd + ";"),
+                        fromDate, toDate, status, hasDue, now)
+                    .SetParameter("Search", like, NHibernateUtil.String)
+                    .SetResultTransformer(Transformers.AliasToBean<PageCountRow>());
+
+                matching = (await countQuery.UniqueResultAsync<PageCountRow>()).TotalCount;
+            }
+
+            var pageNo = SqlPaging.ClampPage(page.Page, page.PageSize, matching);
+
+            // 3) The rows of the page (only the columns the table shows)
+            IQuery rowsQuery = SetFilter(_session.CreateSQLQuery(
+                    ReportCte + @"
+                    SELECT  RegistryId, PatientId, PatientName, Age, Gender, Diagnosis,
+                            DoctorName, DoctorSpecialization, CabinNo, AdmitDate, ReleaseDate,
+                            Status, TestCount, TestTotal, TotalBill, PaidAmount, DueAmount
+                    FROM    Report" + PaymentWhere + SearchAnd + @"
+                    " + SqlPaging.OrderBy(page, SortColumns, "RegistryId") + @"
+                    OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;"),
+                    fromDate, toDate, status, hasDue, now)
+                .SetParameter("Search", like, NHibernateUtil.String)
+                .SetParameter("Skip", (pageNo - 1) * page.PageSize, NHibernateUtil.Int32)
+                .SetParameter("Take", page.PageSize, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ReportRow>());
+
+            var rows = await rowsQuery.ListAsync<ReportRow>();
 
             return new PatientReportDto
             {
-                Rows = rows.Select(ToRowDto).ToList(),
+                Rows = new PagedResult<PatientReportRowDto>
+                {
+                    Items = rows.Select(ToRowDto).ToList(),
+                    Page = pageNo,
+                    PageSize = page.PageSize,
+                    TotalCount = matching,
+                    AllCount = t.Records
+                },
                 Summary = new PatientReportSummaryDto
                 {
                     TotalPatients = t.TotalPatients,

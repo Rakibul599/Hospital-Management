@@ -23,12 +23,11 @@
         30: "hm-badge-deceased"
     };
 
-    // Last loaded rows, by id (used to fill the Release modal)
+    // Rows of the page shown, by id (used to fill the Release modal)
     let registryById = {};
 
-    // Row to flash after a reload: a registry id, NEWEST (the one just saved) or null
-    const NEWEST = "newest";
-    let highlight = null;
+    // Row to flash: the registry just released (pendingHighlight) or just saved (last row)
+    let pendingHighlight = null;
     let highlightId = null;
 
     // "08 Dec 2026 — Massive intracerebral hemorrhage" under the Deceased badge
@@ -38,30 +37,20 @@
         return `<span class="hm-death-note" title="${hm.escapeHtml(text)}">${hm.escapeHtml(text)}</span>`;
     }
 
-    // ---------- Registry list (DataTables: 10 rows per page, search, sort) ----------
+    // ---------- Registry list (server-side DataTable: page, search, sort on the server) ----------
     const e = hm.escapeHtml;
-    const table = hm.dataTable("#registryTable", {
-        // Rows come from GetAll; DataTables pages, searches and sorts them in the browser
-        ajax: function (_request, callback) {
-            $.ajax({ url: GET_ALL_URL, method: "GET", dataType: "json" })
-                .done(function (res) {
-                    const rows = res.data || [];
-                    registryById = {};
-                    rows.forEach(function (r) { registryById[r.id] = r; });
+    const list = hm.dtServer("#registryTable", {
+        url: GET_ALL_URL,
+        errorText: "Could not load patient registry.",
+        onData: function (data, info) {
+            const items = data.items || [];
+            registryById = {};
+            items.forEach(function (r) { registryById[r.id] = r; });
 
-                    // ORDER BY Id: the registry just saved has the highest id
-                    highlightId = highlight === NEWEST
-                        ? rows.reduce(function (max, r) { return Math.max(max, r.id); }, 0)
-                        : highlight;
-                    callback({ data: rows });
-                })
-                .fail(function (xhr) {
-                    const msg = (xhr.responseJSON && xhr.responseJSON.message) || "Could not load patient registry.";
-                    registryById = {};
-                    highlightId = null;
-                    callback({ data: [] });
-                    hm.dtShowError(table, msg);
-                });
+            // After a save the last page is shown (by Id): the new registry is its last row
+            if (info.toLast) highlightId = items.length ? items[items.length - 1].id : null;
+            else if (!info.followUp) highlightId = pendingHighlight;
+            pendingHighlight = null;
         },
         columns: [
             { data: "registryCode", render: hm.dtText },
@@ -72,7 +61,7 @@
             { data: "cabinNo", render: hm.dtText },
             { data: "cabinFeePerDay", render: hm.dtMoney, className: "text-end" },
             { data: "doctorFee", render: hm.dtMoney, className: "text-end" },
-            { data: "days", render: hm.dtText, className: "text-end" },
+            { data: "days", render: hm.dtText, className: "text-end", orderable: false },   // worked out from the bill
             { data: "releaseDate", render: hm.dtRender(function (v) { return e(v || "—"); }) },
             {
                 data: "statusText",
@@ -86,6 +75,7 @@
                 data: "dueAmount",
                 render: hm.dtMoney,
                 className: "text-end",
+                orderable: false,   // worked out from the bill
                 createdCell: function (td, v) { $(td).addClass(v > 0 ? "hm-money-due" : "hm-money-zero"); }
             },
             {
@@ -105,12 +95,15 @@
         language: { emptyTable: "No registry found.", loadingRecords: "Loading..." }
     });
 
-    // Reload the list, keep the current page, then go to the page of the flashed row
-    function loadRegistry(rowToHighlight) {
-        highlight = rowToHighlight || null;
-        table.ajax.reload(function () {
-            if (highlightId) hm.dtShowRow(table, function (r) { return r.id === highlightId; });
-        }, false);
+    // After a save: last page, new registry flashed
+    function showNewestRegistry() {
+        list.goToLastPage();
+    }
+
+    // After a release: same page again, the released row flashed
+    function reloadAndFlash(id) {
+        pendingHighlight = id;
+        list.reload(true);
     }
 
     // ---------- Form helpers ----------
@@ -177,7 +170,7 @@
             .done(function (res) {
                 $form[0].reset();   // admit date back to today, other charges back to 0
                 showAlert(res.message || "Registry saved successfully.", "success");
-                loadRegistry(NEWEST);   // new registry is the last row
+                showNewestRegistry();
             })
             .fail(function (xhr) {
                 const res = xhr.responseJSON;
@@ -355,7 +348,7 @@
             .done(function (res) {
                 releaseModal.hide();
                 showAlert(res.message || "Patient released successfully.", "success");
-                loadRegistry(releaseId);
+                reloadAndFlash(releaseId);
             })
             .fail(function (xhr) {
                 const res = xhr.responseJSON;

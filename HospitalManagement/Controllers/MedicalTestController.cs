@@ -43,12 +43,13 @@ namespace HospitalManagement.Controllers
 
         // ---------- JSON endpoints (default route: /MedicalTest/{action}) ----------
 
-        // GET /MedicalTest/GetAll
+        // GET /MedicalTest/GetAll?page=1&pageSize=10&search=&sortBy=testDate&sortDir=desc
+        // One page of the list (server-side DataTable)
         [HttpGet]
-        public async Task<IActionResult> GetAll()
+        public async Task<IActionResult> GetAll([FromQuery] PageRequest request)
         {
-            var tests = await _medicalTestService.GetAllAsync();
-            return Json(ApiResponse<IEnumerable<MedicalTestDto>>.Ok(tests));
+            var result = await _medicalTestService.GetPagedAsync(request);
+            return Json(ApiResponse<PagedResult<MedicalTestDto>>.Ok(result));
         }
 
         // POST /MedicalTest/Create

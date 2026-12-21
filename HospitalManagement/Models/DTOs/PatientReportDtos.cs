@@ -15,7 +15,8 @@ namespace HospitalManagement.Models.DTOs
     public class PatientReportDto
     {
         public PatientReportSummaryDto Summary { get; set; } = new();
-        public IEnumerable<PatientReportRowDto> Rows { get; set; } = [];
+        // One page of rows (server-side DataTable); Summary and GrandTotal cover the whole filtered report
+        public PagedResult<PatientReportRowDto> Rows { get; set; } = new();
         public PatientReportTotalDto GrandTotal { get; set; } = new();
     }
 

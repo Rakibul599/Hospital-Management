@@ -9,7 +9,7 @@ namespace HospitalManagement.Services
 {
     public interface IMedicalTestService
     {
-        Task<IEnumerable<MedicalTestDto>> GetAllAsync();
+        Task<PagedResult<MedicalTestDto>> GetPagedAsync(PageRequest request);
         Task CreateAsync(MedicalTestCreateDto dto);
     }
 
@@ -32,8 +32,9 @@ namespace HospitalManagement.Services
             _testCatalogRepository = testCatalogRepository;
         }
 
-        // No loop here: the repository already returns MedicalTestDto rows
-        public Task<IEnumerable<MedicalTestDto>> GetAllAsync() => _medicalTestRepository.GetAllAsync();
+        // One page of the list (paging, search, sort in SQL)
+        public Task<PagedResult<MedicalTestDto>> GetPagedAsync(PageRequest request)
+            => _medicalTestRepository.GetPagedAsync(request.Normalize());
 
         public async Task CreateAsync(MedicalTestCreateDto dto)
         {

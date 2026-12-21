@@ -43,12 +43,13 @@ namespace HospitalManagement.Controllers
 
         // ---------- JSON endpoints (default route: /PatientRegistry/{action}/{id?}) ----------
 
-        // GET /PatientRegistry/GetAll
+        // GET /PatientRegistry/GetAll?page=1&pageSize=10&search=&sortBy=admitDate&sortDir=desc
+        // One page of the list (server-side DataTable)
         [HttpGet]
-        public async Task<IActionResult> GetAll()
+        public async Task<IActionResult> GetAll([FromQuery] PageRequest request)
         {
-            var list = await _registryService.GetAllAsync();
-            return Json(ApiResponse<IEnumerable<PatientRegistryDto>>.Ok(list));
+            var result = await _registryService.GetPagedAsync(request);
+            return Json(ApiResponse<PagedResult<PatientRegistryDto>>.Ok(result));
         }
 
         // POST /PatientRegistry/Create

@@ -10,7 +10,7 @@ namespace HospitalManagement.Repositories
     public interface IPatientRepository
     {
         Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync();
-        Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search);
+        Task<PagedResult<PatientDto>> GetPagedAsync(PageRequest request);
         /// <summary>True if a patient with this id exists (validation only; no row is read).</summary>
         Task<bool> ExistsAsync(long id);
         Task InsertAsync(Patient patient);
@@ -31,6 +31,20 @@ namespace HospitalManagement.Repositories
                OR  Phone LIKE :Search
                OR  Address LIKE :Search
                OR  EmergencyContract LIKE :Search";
+
+        // Sortable list columns (DataTables column name → SQL). Gender and blood group
+        // sort by their stored number.
+        private static readonly Dictionary<string, string> SortColumns = new()
+        {
+            ["patientCode"] = "Id",
+            ["fullName"] = "FullName",
+            ["age"] = "Age",
+            ["gender"] = "Gender",
+            ["bloodGroup"] = "BloodGroup",
+            ["phone"] = "Phone",
+            ["address"] = "Address",
+            ["emergencyContract"] = "EmergencyContract"
+        };
 
         private readonly ISession _session;
 
@@ -77,14 +91,11 @@ namespace HospitalManagement.Repositories
         /// <summary>
         /// One page of the Patient List (OFFSET/FETCH). A page past the end is
         /// moved back to the last page, so "load last page" works too.
-        /// Query 1: counts. Query 2: the rows of the page.
+        /// Query 1: counts. Query 2: the rows of the page (search + sort in SQL).
         /// </summary>
-        public async Task<PagedResult<PatientDto>> GetPagedAsync(int page, int pageSize, string? search)
+        public async Task<PagedResult<PatientDto>> GetPagedAsync(PageRequest request)
         {
-            // "%text%" with LIKE wildcards in the text escaped ([, %, _ are literal)
-            var like = string.IsNullOrEmpty(search)
-                ? null
-                : "%" + search.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
+            var like = SqlPaging.LikePattern(request.Search);
 
             // 1) Matching rows + all rows
             IQuery countQuery = _session.CreateSQLQuery(@"
@@ -92,23 +103,21 @@ namespace HospitalManagement.Repositories
                            (SELECT COUNT(*) FROM dbo.Patient) AS AllCount
                     FROM   dbo.Patient" + SearchWhere + ";")
                 .SetParameter("Search", like, NHibernateUtil.String)
-                .SetResultTransformer(Transformers.AliasToBean<CountRow>());
+                .SetResultTransformer(Transformers.AliasToBean<PageCountRow>());
 
-            var counts = await countQuery.UniqueResultAsync<CountRow>();
-
-            var lastPage = counts.TotalCount == 0 ? 1 : (counts.TotalCount + pageSize - 1) / pageSize;
-            if (page > lastPage) page = lastPage;
+            var counts = await countQuery.UniqueResultAsync<PageCountRow>();
+            var page = SqlPaging.ClampPage(request.Page, request.PageSize, counts.TotalCount);
 
             // 2) The rows of that page
             IQuery pageQuery = _session.CreateSQLQuery(@"
                     SELECT Id, FullName, Age, Gender, BloodGroup, Phone, Address, EmergencyContract
                     FROM   dbo.Patient" + SearchWhere + @"
-                    ORDER BY Id
+                    " + SqlPaging.OrderBy(request, SortColumns, "Id") + @"
                     OFFSET :Skip ROWS
                     FETCH NEXT :Take ROWS ONLY;")
                 .SetParameter("Search", like, NHibernateUtil.String)
-                .SetParameter("Skip", (page - 1) * pageSize, NHibernateUtil.Int32)
-                .SetParameter("Take", pageSize, NHibernateUtil.Int32)
+                .SetParameter("Skip", (page - 1) * request.PageSize, NHibernateUtil.Int32)
+                .SetParameter("Take", request.PageSize, NHibernateUtil.Int32)
                 .SetResultTransformer(Transformers.AliasToBean<Patient>());
 
             var rows = await pageQuery.ListAsync<Patient>();
@@ -117,7 +126,7 @@ namespace HospitalManagement.Repositories
             {
                 Items = rows.Select(ToDto).ToList(),
                 Page = page,
-                PageSize = pageSize,
+                PageSize = request.PageSize,
                 TotalCount = counts.TotalCount,
                 AllCount = counts.AllCount
             };
@@ -126,16 +135,15 @@ namespace HospitalManagement.Repositories
         public async Task<bool> ExistsAsync(long id)
         {
             const string sql = @"
-                SELECT CASE WHEN EXISTS (
-                    SELECT 1 FROM dbo.Patient WHERE Id = :Id
-                ) THEN 1 ELSE 0 END AS Found;";
+                SELECT TOP 1 1 AS Found
+                FROM   dbo.Patient WHERE Id = :Id;";
 
             IQuery query = _session.CreateSQLQuery(sql)
                 .SetParameter("Id", id, NHibernateUtil.Int64)
                 .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
-            var row = await query.UniqueResultAsync<ExistsRow>();
-            return row.Found == 1;
+            var row = await query.UniqueResultAsync<ExistsRow?>();
+            return row is not null;   // a row = found
         }
 
         public async Task InsertAsync(Patient patient)
@@ -174,14 +182,7 @@ namespace HospitalManagement.Repositories
             EmergencyContract = p.EmergencyContract
         };
 
-        // Counts for the pager (aliases = property names)
-        private sealed class CountRow
-        {
-            public int TotalCount { get; set; }
-            public int AllCount { get; set; }
-        }
-
-        // EXISTS check: 1 = found, 0 = not found
+        // TOP 1 check: a row means found, no row (null) means not found
         private sealed class ExistsRow
         {
             public int Found { get; set; }

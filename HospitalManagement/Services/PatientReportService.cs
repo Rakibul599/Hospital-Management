@@ -8,7 +8,7 @@ namespace HospitalManagement.Services
 {
     public interface IPatientReportService
     {
-        Task<PatientReportDto> GetReportAsync(PatientReportFilterDto filter);
+        Task<PatientReportDto> GetReportAsync(PatientReportFilterDto filter, PageRequest page);
         Task<PatientDetailDto> GetDetailAsync(long registryId);
     }
 
@@ -23,7 +23,7 @@ namespace HospitalManagement.Services
             _reportRepository = reportRepository;
         }
 
-        public async Task<PatientReportDto> GetReportAsync(PatientReportFilterDto filter)
+        public async Task<PatientReportDto> GetReportAsync(PatientReportFilterDto filter, PageRequest page)
         {
             var (fromDate, toDate, status, payment) = ValidateFilter(filter);
 
@@ -35,10 +35,10 @@ namespace HospitalManagement.Services
                 _ => null
             };
 
-            //the repository already returns the rows, summary and grand total
+            // The repository returns one page of rows + summary + grand total
             return await _reportRepository.GetReportAsync(
                 fromDate, toDate, status, hasDue, DateTime.Now,
-                (int)RegistryStatus.Admitted, (int)RegistryStatus.Deceased);
+                (int)RegistryStatus.Admitted, (int)RegistryStatus.Deceased, page.Normalize());
         }
 
         /// <summary>Full report of one registry (Details page). Bill is calculated in SQL.</summary>

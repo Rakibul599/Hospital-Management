@@ -33,35 +33,6 @@
         };
     }
 
-    // Called by the DataTable on start and on every "View" (table.ajax.reload)
-    function fetchReport(_request, callback) {
-        clearErrors();
-        $btnView.prop("disabled", true).text("Loading...");
-
-        $.ajax({ url: GET_REPORT_URL, method: "GET", dataType: "json", data: readFilter() })
-            .done(function (res) {
-                const report = res.data || {};
-                const rows = report.rows || [];
-                renderSummary(report.summary || {});
-                renderGrandTotal(report.grandTotal || {}, rows.length);
-                callback({ data: rows });
-            })
-            .fail(function (xhr) {
-                // Keep the rows already shown; only show what went wrong
-                callback({ data: table.rows().data().toArray() });
-
-                const res = xhr.responseJSON;
-                if (xhr.status === 400 && res && res.errors) {
-                    showFieldErrors(res.errors);
-                } else {
-                    $alert.removeClass("d-none").text((res && res.message) || "Could not load the report.");
-                }
-            })
-            .always(function () {
-                $btnView.prop("disabled", false).text("View");
-            });
-    }
-
     // ---------- Render ----------
     function renderSummary(s) {
         $("#statTotalPatients").text(s.totalPatients ?? 0);
@@ -72,10 +43,33 @@
         $("#statDue").text(money(s.totalDue ?? 0));
     }
 
-    // ---------- Report rows (DataTables: 10 rows per page, search, sort) ----------
-    // The grand total in <tfoot> stays the total of the whole filtered report.
-    const table = hm.dataTable("#reportTable", {
-        ajax: fetchReport,
+    // ---------- Report rows (server-side DataTable: page, search, sort on the server) ----------
+    // Summary cards and the grand total in <tfoot> are for the whole filtered report, not the search.
+    const list = hm.dtServer("#reportTable", {
+        url: GET_REPORT_URL,
+        params: readFilter,
+        paged: function (report) { return report.rows; },
+        onData: function (report) {
+            renderSummary(report.summary || {});
+            renderGrandTotal(report.grandTotal || {}, (report.rows || {}).allCount || 0);
+        },
+        beforeSend: function () {
+            clearErrors();
+            $btnView.prop("disabled", true).text("Loading...");
+        },
+        complete: function () {
+            $btnView.prop("disabled", false).text("View");
+        },
+        // Bad filter: keep the rows already shown; only show what went wrong
+        onError: function (xhr) {
+            const res = xhr.responseJSON;
+            if (xhr.status === 400 && res && res.errors) {
+                showFieldErrors(res.errors);
+            } else {
+                $alert.removeClass("d-none").text((res && res.message) || "Could not load the report.");
+            }
+            return true;
+        },
         columns: [
             { data: "patientCode", render: hm.dtText },
             { data: "patientName", render: hm.dtText, className: "fw-bold" },
@@ -159,7 +153,7 @@
     // ---------- Events ----------
     $form.on("submit", function (evt) {
         evt.preventDefault();
-        table.ajax.reload();   // new filter: back to page 1
+        list.reload(false);   // new filter: back to page 1
     });
 
     $form.on("input change", ".is-invalid", function () {
@@ -167,5 +161,5 @@
         $form.find(`[data-error-for="${this.id}"]`).text("");
     });
 
-    // The first load is done by the DataTable itself (ajax option above)
+    // The first load is done by the DataTable itself (hm.dtServer above)
 })(jQuery);

@@ -77,32 +77,30 @@ namespace HospitalManagement.Repositories
         public async Task<bool> ExistsAsync(int id)
         {
             const string sql = @"
-                SELECT CASE WHEN EXISTS (
-                    SELECT 1 FROM dbo.TestCatalog WHERE Id = :Id
-                ) THEN 1 ELSE 0 END AS Found;";
+                SELECT TOP 1 1 AS Found
+                FROM   dbo.TestCatalog WHERE Id = :Id;";
 
             IQuery query = _session.CreateSQLQuery(sql)
                 .SetParameter("Id", id, NHibernateUtil.Int32)
                 .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
-            var row = await query.UniqueResultAsync<ExistsRow>();
-            return row.Found == 1;
+            var row = await query.UniqueResultAsync<ExistsRow?>();
+            return row is not null;   // a row = found
         }
 
         public async Task<bool> HasStatusAsync(int id, int status)
         {
             const string sql = @"
-                SELECT CASE WHEN EXISTS (
-                    SELECT 1 FROM dbo.TestCatalog WHERE Id = :Id AND Status = :Status
-                ) THEN 1 ELSE 0 END AS Found;";
+                SELECT TOP 1 1 AS Found
+                FROM   dbo.TestCatalog WHERE Id = :Id AND Status = :Status;";
 
             IQuery query = _session.CreateSQLQuery(sql)
                 .SetParameter("Id", id, NHibernateUtil.Int32)
                 .SetParameter("Status", status, NHibernateUtil.Int32)
                 .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
-            var row = await query.UniqueResultAsync<ExistsRow>();
-            return row.Found == 1;
+            var row = await query.UniqueResultAsync<ExistsRow?>();
+            return row is not null;   // a row = found
         }
 
         // One row of the grouped dropdown query (aliases = property names)
@@ -114,7 +112,7 @@ namespace HospitalManagement.Repositories
             public string GroupName { get; set; } = string.Empty;
         }
 
-        // EXISTS check: 1 = found, 0 = not found
+        // TOP 1 check: a row means found, no row (null) means not found
         private sealed class ExistsRow
         {
             public int Found { get; set; }
