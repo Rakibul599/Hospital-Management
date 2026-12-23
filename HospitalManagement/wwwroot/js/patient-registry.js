@@ -54,23 +54,24 @@
         },
         columns: [
             { data: "registryCode", render: hm.dtText },
-            { data: "patientDisplay", render: hm.dtText },
-            { data: "admitDate", render: hm.dtText },
-            { data: "diagnosis", render: hm.dtText },
-            { data: "doctorDisplay", render: hm.dtText },
-            { data: "cabinNo", render: hm.dtText },
-            { data: "cabinFeePerDay", render: hm.dtMoney, className: "text-end" },
-            { data: "doctorFee", render: hm.dtMoney, className: "text-end" },
+            { data: "patientDisplay", render: hm.dtText, orderable: false },
+            { data: "admitDate", render: hm.dtText, orderable: false },
+            { data: "diagnosis", render: hm.dtText, orderable: false },
+            { data: "doctorDisplay", render: hm.dtText, orderable: false },
+            { data: "cabinNo", render: hm.dtText, orderable: false },
+            { data: "cabinFeePerDay", render: hm.dtMoney, className: "text-end", orderable: false },
+            { data: "doctorFee", render: hm.dtMoney, className: "text-end", orderable: false },
             { data: "days", render: hm.dtText, className: "text-end", orderable: false },   // worked out from the bill
-            { data: "releaseDate", render: hm.dtRender(function (v) { return e(v || "—"); }) },
+            { data: "releaseDate", render: hm.dtRender(function (v) { return e(v || "—"); }), orderable: false },
             {
                 data: "statusText",
+                orderable: false,
                 render: hm.dtRender(function (v, r) {
                     const badgeClass = STATUS_BADGE[r.status] || "hm-badge-default";
                     return `<span class="hm-badge ${badgeClass}">${e(v)}</span>${deathNote(r)}`;
                 })
             },
-            { data: "paidAmount", render: hm.dtMoney, className: "text-end hm-money-paid" },
+            { data: "paidAmount", render: hm.dtMoney, className: "text-end hm-money-paid", orderable: false },
             {
                 data: "dueAmount",
                 render: hm.dtMoney,
@@ -254,7 +255,7 @@
             .done(function (res) {
                 if (requestNo !== billRequestNo) return;
                 const due = hm.formatMoney(res.data.dueAmount);
-                setDue(due, `Must be exactly ${due}`);
+                setDue(due, `Due: ${due} (partial payment allowed)`);
             })
             .fail(function (xhr) {
                 if (requestNo !== billRequestNo) return;

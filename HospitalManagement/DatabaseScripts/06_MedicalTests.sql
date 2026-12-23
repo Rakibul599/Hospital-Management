@@ -8,19 +8,30 @@
 USE HospitalManagementDb;
 GO
 
+-- ---------- Sequence for SerialId (starts at 6000) ----------
+IF OBJECT_ID(N'dbo.Seq_MedicalTests_SerialId', N'SO') IS NULL
+BEGIN
+    CREATE SEQUENCE dbo.Seq_MedicalTests_SerialId
+        AS BIGINT
+        START WITH 6000
+        INCREMENT BY 1;
+END
+GO
+
 -- ---------- Table ----------
 IF OBJECT_ID(N'dbo.MedicalTests', N'U') IS NULL
 BEGIN
 CREATE TABLE dbo.MedicalTests
 (
     Id               BIGINT         NOT NULL IDENTITY(1,1),
+    SerialId         BIGINT         NOT NULL CONSTRAINT DF_MedicalTests_SerialId DEFAULT (NEXT VALUE FOR dbo.Seq_MedicalTests_SerialId),
     RegistryId       BIGINT         NOT NULL,  
     TestId           INT            NOT NULL,   
     TestDate         DATE           NOT NULL,
     TestAmount       DECIMAL(10, 2) NOT NULL,
     ResultRemarks    NVARCHAR(250)  NULL,
-    CreationTime     DATETIME2      NOT NULL CONSTRAINT DF_MedicalTests_CreationTime DEFAULT GETDATE(),
-    ModificationTime DATETIME2      NULL,
+    CreationTime     DATETIME       NOT NULL CONSTRAINT DF_MedicalTests_CreationTime DEFAULT GETDATE(),
+    ModificationTime DATETIME       NULL,
 
     CONSTRAINT PK_MedicalTests PRIMARY KEY (Id),
     CONSTRAINT FK_MedicalTests_PatientRegistry FOREIGN KEY (RegistryId) REFERENCES dbo.PatientRegistry (Id),
@@ -29,6 +40,74 @@ CREATE TABLE dbo.MedicalTests
 
 
 END
+GO
+
+-- ---------- Upgrade: DATETIME2 -> DATETIME ----------
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.MedicalTests')
+           AND name = N'CreationTime' AND system_type_id = TYPE_ID(N'datetime2'))
+BEGIN
+    IF OBJECT_ID(N'dbo.DF_MedicalTests_CreationTime', N'D') IS NOT NULL
+        ALTER TABLE dbo.MedicalTests DROP CONSTRAINT DF_MedicalTests_CreationTime;
+    ALTER TABLE dbo.MedicalTests ALTER COLUMN CreationTime DATETIME NOT NULL;
+    ALTER TABLE dbo.MedicalTests ADD CONSTRAINT DF_MedicalTests_CreationTime DEFAULT GETDATE() FOR CreationTime;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.MedicalTests')
+           AND name = N'ModificationTime' AND system_type_id = TYPE_ID(N'datetime2'))
+BEGIN
+    ALTER TABLE dbo.MedicalTests ALTER COLUMN ModificationTime DATETIME NULL;
+END
+GO
+
+-- ---------- Upgrade: existing database created before SerialId ----------
+IF COL_LENGTH(N'dbo.MedicalTests', N'SerialId') IS NULL
+BEGIN
+    ALTER TABLE dbo.MedicalTests ADD SerialId BIGINT NULL;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM dbo.MedicalTests WHERE SerialId IS NULL)
+BEGIN
+    ;WITH Numbered AS (
+        SELECT Id, 5999 + ROW_NUMBER() OVER (ORDER BY Id) AS NewSerialId
+        FROM dbo.MedicalTests
+        WHERE SerialId IS NULL
+    )
+    UPDATE m
+    SET    m.SerialId = n.NewSerialId
+    FROM   dbo.MedicalTests m
+           INNER JOIN Numbered n ON n.Id = m.Id;
+END
+GO
+
+IF EXISTS (
+    SELECT 1
+    FROM   sys.columns
+    WHERE  object_id = OBJECT_ID(N'dbo.MedicalTests')
+      AND  name = N'SerialId'
+      AND  is_nullable = 1
+)
+BEGIN
+    ALTER TABLE dbo.MedicalTests ALTER COLUMN SerialId BIGINT NOT NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.DF_MedicalTests_SerialId', N'D') IS NULL
+BEGIN
+    ALTER TABLE dbo.MedicalTests
+        ADD CONSTRAINT DF_MedicalTests_SerialId DEFAULT (NEXT VALUE FOR dbo.Seq_MedicalTests_SerialId) FOR SerialId;
+END
+GO
+
+IF OBJECT_ID(N'dbo.UQ_MedicalTests_SerialId', N'UQ') IS NULL
+BEGIN
+    ALTER TABLE dbo.MedicalTests ADD CONSTRAINT UQ_MedicalTests_SerialId UNIQUE (SerialId);
+END
+GO
+
+DECLARE @NextTestSerial BIGINT = ISNULL((SELECT MAX(SerialId) FROM dbo.MedicalTests), 5999) + 1;
+EXEC(N'ALTER SEQUENCE dbo.Seq_MedicalTests_SerialId RESTART WITH ' + @NextTestSerial + N';');
 GO
 
 -- ---------- Seed data (optional) ----------

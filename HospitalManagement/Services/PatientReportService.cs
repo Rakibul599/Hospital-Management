@@ -1,8 +1,8 @@
-using System.Globalization;
 using HospitalManagement.Exceptions;
 using HospitalManagement.Models.DTOs;
 using HospitalManagement.Models.Enums;
 using HospitalManagement.Repositories;
+using System.Globalization;
 
 namespace HospitalManagement.Services
 {
@@ -47,63 +47,46 @@ namespace HospitalManagement.Services
                ?? throw new NotFoundException($"Registry with id {registryId} was not found.");
 
         // ---------------------------------------------------------------
-        // Filter validation
+        // Filter validation (fail-fast)
         // ---------------------------------------------------------------
         private static (DateTime? From, DateTime? To, int? Status, PaymentFilter? Payment) ValidateFilter(PatientReportFilterDto filter)
         {
-            var errors = new Dictionary<string, List<string>>();
-            void Add(string field, string message)
-            {
-                if (!errors.TryGetValue(field, out var list))
-                    errors[field] = list = new List<string>();
-                list.Add(message);
-            }
-
-            var fromDate = ParseOptionalDate(filter.FromDate, nameof(filter.FromDate), "From date", Add);
-            var toDate = ParseOptionalDate(filter.ToDate, nameof(filter.ToDate), "To date", Add);
+            var fromDate = ParseOptionalDate(filter.FromDate, nameof(filter.FromDate), "From date");
+            var toDate = ParseOptionalDate(filter.ToDate, nameof(filter.ToDate), "To date");
 
             if (fromDate is not null && toDate is not null && fromDate > toDate)
-                Add(nameof(filter.ToDate), "To date cannot be before from date.");
+                throw new AppValidationException(nameof(filter.ToDate), "To date cannot be before from date.");
 
             int? status = null;
             var statusText = filter.Status?.Trim();
-            if (!string.IsNullOrEmpty(statusText))
+            if (string.IsNullOrEmpty(statusText) == false)
             {
-                if (int.TryParse(statusText, out var s) && Enum.IsDefined(typeof(RegistryStatus), s))
-                    status = s;
-                else
-                    Add(nameof(filter.Status), "Invalid status selected.");
+                if (!int.TryParse(statusText, out var s) || !Enum.IsDefined(typeof(RegistryStatus), s))
+                    throw new AppValidationException(nameof(filter.Status), "Invalid status selected.");
+                status = s;
             }
 
             PaymentFilter? payment = null;
             var paymentText = filter.Payment?.Trim();
-            if (!string.IsNullOrEmpty(paymentText))
+            if (string.IsNullOrEmpty(paymentText) == false)
             {
-                if (int.TryParse(paymentText, out var p) && Enum.IsDefined(typeof(PaymentFilter), p))
-                    payment = (PaymentFilter)p;
-                else
-                    Add(nameof(filter.Payment), "Invalid payment option selected.");
-            }
-
-            if (errors.Count > 0)
-            {
-                throw new AppValidationException(
-                    errors.ToDictionary(e => e.Key, e => e.Value.ToArray()));
+                if (!int.TryParse(paymentText, out var p) || !Enum.IsDefined(typeof(PaymentFilter), p))
+                    throw new AppValidationException(nameof(filter.Payment), "Invalid payment option selected.");
+                payment = (PaymentFilter)p;
             }
 
             return (fromDate, toDate, status, payment);
         }
 
-        private static DateTime? ParseOptionalDate(string? value, string field, string label, Action<string, string> add)
+        private static DateTime? ParseOptionalDate(string? value, string field, string label)
         {
             var text = value?.Trim();
             if (string.IsNullOrEmpty(text)) return null;
 
-            if (DateTime.TryParseExact(text, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-                return date.Date;
+            if (!DateTime.TryParseExact(text, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                throw new AppValidationException(field, $"{label} is not a valid date.");
 
-            add(field, $"{label} is not a valid date.");
-            return null;
+            return date.Date;
         }
     }
 }

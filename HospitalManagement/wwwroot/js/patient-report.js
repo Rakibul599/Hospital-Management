@@ -48,6 +48,7 @@
     const list = hm.dtServer("#reportTable", {
         url: GET_REPORT_URL,
         params: readFilter,
+        dtOptions: { layout: { topStart: null } },
         paged: function (report) { return report.rows; },
         onData: function (report) {
             renderSummary(report.summary || {});
@@ -103,7 +104,7 @@
                 orderable: false,
                 searchable: false,
                 render: function (id) {
-                    return `<a class="btn hm-btn-details" href="/PatientReport/Details/${encodeURIComponent(id)}" target="_blank" rel="noopener">Details ↗</a>`;
+                    return `<a class="btn hm-btn-details" href="/PatientReport/Details/${encodeURIComponent(id)}" target="_blank" rel="noopener">View</a>`;
                 }
             }
         ],
@@ -153,7 +154,12 @@
     // ---------- Events ----------
     $form.on("submit", function (evt) {
         evt.preventDefault();
-        list.reload(false);   // new filter: back to page 1
+        const len = parseInt($("#pageSize").val(), 10);
+        if (list.table.page.len() !== len) {
+            list.table.page.len(len).draw();
+        } else {
+            list.reload(false);   // new filter: back to page 1
+        }
     });
 
     $form.on("input change", ".is-invalid", function () {

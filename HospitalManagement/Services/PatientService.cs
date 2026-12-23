@@ -63,76 +63,60 @@ namespace HospitalManagement.Services
         }
 
         // ---------------------------------------------------------------
-        // Validation
+        // Validation (fail-fast)
         // ---------------------------------------------------------------
         private static void Validate(PatientCreateDto dto)
         {
-            var errors = new Dictionary<string, List<string>>();
-            void Add(string field, string message)
-            {
-                if (!errors.TryGetValue(field, out var list))
-                    errors[field] = list = new List<string>();
-                list.Add(message);
-            }
-
             // Full Name
             var fullName = dto.FullName?.Trim();
             if (string.IsNullOrEmpty(fullName))
-                Add(nameof(dto.FullName), "Full name is required.");
-            else if (fullName.Length > FullNameMaxLength)
-                Add(nameof(dto.FullName), $"Full name cannot exceed {FullNameMaxLength} characters.");
-            else if (!NameRegex.IsMatch(fullName))
-                Add(nameof(dto.FullName), "Full name can contain only English letters, spaces, dots, hyphens and apostrophes.");
+                throw new AppValidationException(nameof(dto.FullName), "Full name is required.");
+            if (fullName.Length > FullNameMaxLength)
+                throw new AppValidationException(nameof(dto.FullName), $"Full name cannot exceed {FullNameMaxLength} characters.");
+            if (!NameRegex.IsMatch(fullName))
+                throw new AppValidationException(nameof(dto.FullName), "Full name can contain only English letters, spaces, dots, hyphens and apostrophes.");
 
             // Age
             var ageText = dto.Age?.Trim();
             if (string.IsNullOrEmpty(ageText))
-                Add(nameof(dto.Age), "Age is required.");
-            else if (!int.TryParse(ageText, out var age))
-                Add(nameof(dto.Age), "Age must be a whole number.");
-            else if (age < MinAge || age > MaxAge)
-                Add(nameof(dto.Age), $"Age must be between {MinAge} and {MaxAge}.");
+                throw new AppValidationException(nameof(dto.Age), "Age is required.");
+            if (!int.TryParse(ageText, out var age))
+                throw new AppValidationException(nameof(dto.Age), "Age must be a whole number.");
+            if (age < MinAge || age > MaxAge)
+                throw new AppValidationException(nameof(dto.Age), $"Age must be between {MinAge} and {MaxAge}.");
 
             // Gender
             if (dto.Gender is null)
-                Add(nameof(dto.Gender), "Gender is required.");
-            else if (!Enum.IsDefined(typeof(Gender), dto.Gender.Value))
-                Add(nameof(dto.Gender), "Invalid gender selected.");
+                throw new AppValidationException(nameof(dto.Gender), "Gender is required.");
+            if (!Enum.IsDefined(typeof(Gender), dto.Gender.Value))
+                throw new AppValidationException(nameof(dto.Gender), "Invalid gender selected.");
 
             // Blood Group (optional)
             if (dto.BloodGroup is not null && !Enum.IsDefined(typeof(BloodGroup), dto.BloodGroup.Value))
-                Add(nameof(dto.BloodGroup), "Invalid blood group selected.");
+                throw new AppValidationException(nameof(dto.BloodGroup), "Invalid blood group selected.");
 
-            // Phone (optional)
-            ValidatePhone(dto.Phone, nameof(dto.Phone), "Phone", Add);
+            // Phone & Emergency Contact (optional)
+            ValidatePhone(dto.Phone, nameof(dto.Phone), "Phone");
+            ValidatePhone(dto.EmergencyContract, nameof(dto.EmergencyContract), "Emergency contact");
 
             // Address (optional)
             var address = dto.Address?.Trim();
-            if (!string.IsNullOrEmpty(address))
+            if (string.IsNullOrEmpty(address) == false)
             {
                 if (address.Length > AddressMaxLength)
-                    Add(nameof(dto.Address), $"Address cannot exceed {AddressMaxLength} characters.");
-                else if (!AsciiRegex.IsMatch(address))
-                    Add(nameof(dto.Address), "Address can contain only English letters, digits and common symbols.");
-            }
-
-            // Emergency Contact (optional)
-            ValidatePhone(dto.EmergencyContract, nameof(dto.EmergencyContract), "Emergency contact", Add);
-
-            if (errors.Count > 0)
-            {
-                throw new AppValidationException(
-                    errors.ToDictionary(e => e.Key, e => e.Value.ToArray()));
+                    throw new AppValidationException(nameof(dto.Address), $"Address cannot exceed {AddressMaxLength} characters.");
+                if (!AsciiRegex.IsMatch(address))
+                    throw new AppValidationException(nameof(dto.Address), "Address can contain only English letters, digits and common symbols.");
             }
         }
 
-        private static void ValidatePhone(string? value, string field, string label, Action<string, string> add)
+        private static void ValidatePhone(string? value, string field, string label)
         {
             var phone = value?.Trim();
             if (string.IsNullOrEmpty(phone)) return;
 
             if (!PhoneRegex.IsMatch(phone))
-                add(field, $"{label} must be 11 digits or 14 characters with +88 (e.g. 01711000001 or +8801711000001).");
+                throw new AppValidationException(field, $"{label} must be 11 digits or 14 characters with +88 (e.g. 01711000001 or +8801711000001).");
         }
 
         // ---------------------------------------------------------------

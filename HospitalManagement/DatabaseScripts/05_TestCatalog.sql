@@ -18,14 +18,35 @@ BEGIN
         TestName         NVARCHAR(100)  NOT NULL,
         TestAmount       DECIMAL(10, 2) NOT NULL,
         Status           INT            NOT NULL CONSTRAINT DF_TestCatalog_Status           DEFAULT 10,
-        CreationTime     DATETIME2      NOT NULL CONSTRAINT DF_TestCatalog_CreationTime     DEFAULT GETDATE(),
-        ModificationTime DATETIME2      NOT NULL CONSTRAINT DF_TestCatalog_ModificationTime DEFAULT GETDATE(),
+        CreationTime     DATETIME       NOT NULL CONSTRAINT DF_TestCatalog_CreationTime     DEFAULT GETDATE(),
+        ModificationTime DATETIME       NOT NULL CONSTRAINT DF_TestCatalog_ModificationTime DEFAULT GETDATE(),
         Category         NVARCHAR(50)   NULL,
         SortOrder        INT            NOT NULL CONSTRAINT DF_TestCatalog_SortOrder        DEFAULT 0,
 
         CONSTRAINT PK_TestCatalog PRIMARY KEY (Id),
         CONSTRAINT UQ_TestCatalog_TestName UNIQUE (TestName)
     );
+END
+GO
+
+-- ---------- Upgrade: DATETIME2 -> DATETIME ----------
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.TestCatalog')
+           AND name = N'CreationTime' AND system_type_id = TYPE_ID(N'datetime2'))
+BEGIN
+    IF OBJECT_ID(N'dbo.DF_TestCatalog_CreationTime', N'D') IS NOT NULL
+        ALTER TABLE dbo.TestCatalog DROP CONSTRAINT DF_TestCatalog_CreationTime;
+    ALTER TABLE dbo.TestCatalog ALTER COLUMN CreationTime DATETIME NOT NULL;
+    ALTER TABLE dbo.TestCatalog ADD CONSTRAINT DF_TestCatalog_CreationTime DEFAULT GETDATE() FOR CreationTime;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.TestCatalog')
+           AND name = N'ModificationTime' AND system_type_id = TYPE_ID(N'datetime2'))
+BEGIN
+    IF OBJECT_ID(N'dbo.DF_TestCatalog_ModificationTime', N'D') IS NOT NULL
+        ALTER TABLE dbo.TestCatalog DROP CONSTRAINT DF_TestCatalog_ModificationTime;
+    ALTER TABLE dbo.TestCatalog ALTER COLUMN ModificationTime DATETIME NOT NULL;
+    ALTER TABLE dbo.TestCatalog ADD CONSTRAINT DF_TestCatalog_ModificationTime DEFAULT GETDATE() FOR ModificationTime;
 END
 GO
 

@@ -6,6 +6,7 @@ namespace HospitalManagement.Models.DTOs
     public class PatientDropdownDto
     {
         public long Id { get; set; }
+        public long SerialId { get; set; }
         public string PatientCode { get; set; } = string.Empty;
         public string FullName { get; set; } = string.Empty;
         public int Age { get; set; }

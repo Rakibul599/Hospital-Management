@@ -20,31 +20,11 @@ namespace HospitalManagement.Repositories
     /// </summary>
     public class MedicalTestRepository : IMedicalTestRepository
     {
-        // Only the columns the Medical Test Records table shows + patient and test names via JOIN
-        private const string SelectWithJoins = @"
-            SELECT  m.Id, m.RegistryId, m.TestId, m.TestDate, m.TestAmount, m.ResultRemarks,
-                    p.FullName AS PatientName,
-                    c.TestName AS TestName
-            FROM    dbo.MedicalTests m
-                    INNER JOIN dbo.PatientRegistry r ON r.Id = m.RegistryId
-                    INNER JOIN dbo.Patient         p ON p.Id = r.PatientId
-                    INNER JOIN dbo.TestCatalog     c ON c.Id = m.TestId";
-
-        // Test records search: test code (T0001), registry code (H0001), patient name,
-        // test name, result / remarks. :Search is "%text%" or NULL.
-        private const string SearchWhere = @"
-            WHERE   :Search IS NULL
-               OR   'T' + FORMAT(m.Id, '0000') LIKE :Search
-               OR   'H' + FORMAT(m.RegistryId, '0000') LIKE :Search
-               OR   p.FullName LIKE :Search
-               OR   c.TestName LIKE :Search
-               OR   m.ResultRemarks LIKE :Search";
-
         // Sortable list columns (DataTables column name → SQL)
         private static readonly Dictionary<string, string> SortColumns = new()
         {
-            ["testCode"] = "m.Id",
-            ["registryCode"] = "m.RegistryId",
+            ["testCode"] = "m.SerialId",
+            ["registryCode"] = "r.SerialId",
             ["patientName"] = "p.FullName",
             ["testName"] = "c.TestName",
             ["testDate"] = "m.TestDate",
@@ -60,44 +40,76 @@ namespace HospitalManagement.Repositories
         }
 
         /// <summary>
-        /// Query 1: counts (matching + all). Query 2: the rows of the page (OFFSET/FETCH).
-        /// A page past the end is moved back to the last page.
+        /// One page of the Medical Test Records list in a single query execution.
         /// </summary>
         public async Task<PagedResult<MedicalTestDto>> GetPagedAsync(PageRequest request)
         {
-            var like = SqlPaging.LikePattern(request.Search);
+            var page = request.Page;
+            if (page < 1) page = 1;
 
-            IQuery countQuery = _session.CreateSQLQuery(@"
-                    SELECT  COUNT(*) AS TotalCount,
-                            (SELECT COUNT(*) FROM dbo.MedicalTests) AS AllCount
-                    FROM    dbo.MedicalTests m
-                            INNER JOIN dbo.PatientRegistry r ON r.Id = m.RegistryId
-                            INNER JOIN dbo.Patient         p ON p.Id = r.PatientId
-                            INNER JOIN dbo.TestCatalog     c ON c.Id = m.TestId" + SearchWhere + ";")
-                .SetParameter("Search", like, NHibernateUtil.String)
-                .SetResultTransformer(Transformers.AliasToBean<PageCountRow>());
+            var pageSize = request.PageSize;
+            if (pageSize < 1) pageSize = PageRequest.DefaultPageSize;
+            if (pageSize > 100) pageSize = 100;
 
-            var counts = await countQuery.UniqueResultAsync<PageCountRow>();
-            var page = SqlPaging.ClampPage(request.Page, request.PageSize, counts.TotalCount);
+            var search = request.Search?.Trim();
+            if (string.IsNullOrEmpty(search) == false && search.Length > PageRequest.MaxSearchLength)
+                search = search[..PageRequest.MaxSearchLength];
+            var like = SqlPaging.LikePattern(search);
 
-            IQuery pageQuery = _session.CreateSQLQuery(
-                    SelectWithJoins + SearchWhere + @"
-                    " + SqlPaging.OrderBy(request, SortColumns, "m.Id") + @"
-                    OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;")
-                .SetParameter("Search", like, NHibernateUtil.String)
-                .SetParameter("Skip", (page - 1) * request.PageSize, NHibernateUtil.Int32)
-                .SetParameter("Take", request.PageSize, NHibernateUtil.Int32)
-                .SetResultTransformer(Transformers.AliasToBean<MedicalTest>());
+            var whereSql = string.Empty;
+            var countCols = "COUNT(*) OVER() AS TotalCount, 0 AS AllCount";
+            if (string.IsNullOrEmpty(like) == false)
+            {
+                whereSql = "WHERE ('T' + CAST(m.SerialId AS VARCHAR(20)) LIKE :Search OR 'H' + CAST(r.SerialId AS VARCHAR(20)) LIKE :Search OR p.FullName LIKE :Search OR c.TestName LIKE :Search OR m.ResultRemarks LIKE :Search)";
+                countCols = "COUNT(*) OVER() AS TotalCount, (SELECT COUNT(*) FROM dbo.MedicalTests) AS AllCount";
+            }
 
-            var rows = await pageQuery.ListAsync<MedicalTest>();
+            var sql = $@"
+                SELECT  m.Id, m.SerialId, m.RegistryId, m.TestId, m.TestDate, m.TestAmount, m.ResultRemarks,
+                        CONCAT('T', m.SerialId) AS TestCode,
+                        CONCAT('H', r.SerialId) AS RegistryCode,
+                        p.FullName AS PatientName,
+                        c.TestName AS TestName,
+                        {countCols}
+                FROM    dbo.MedicalTests m
+                        INNER JOIN dbo.PatientRegistry r ON r.Id = m.RegistryId
+                        INNER JOIN dbo.Patient         p ON p.Id = r.PatientId
+                        INNER JOIN dbo.TestCatalog     c ON c.Id = m.TestId
+                {whereSql}
+                {SqlPaging.OrderBy(request, SortColumns, "m.Id")}
+                OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;";
+
+            Task<IList<MedicalTestPagedRow>> RunAsync(long skip, int take)
+            {
+                IQuery query = _session.CreateSQLQuery(sql)
+                    .SetParameter("Skip", skip, NHibernateUtil.Int64)
+                    .SetParameter("Take", take, NHibernateUtil.Int32)
+                    .SetResultTransformer(Transformers.AliasToBean<MedicalTestPagedRow>());
+
+                if (string.IsNullOrEmpty(like) == false)
+                    query.SetParameter("Search", like, NHibernateUtil.String);
+
+                return query.ListAsync<MedicalTestPagedRow>();
+            }
+
+            (var rows, page) = await SqlPaging.ListPageAsync(page, pageSize, RunAsync, r => r.TotalCount);
+            var total = 0;
+            var allCount = 0;
+            if (rows.Count > 0)
+            {
+                total = rows[0].TotalCount;
+                allCount = total;
+                if (string.IsNullOrEmpty(like) == false)
+                    allCount = rows[0].AllCount;
+            }
 
             return new PagedResult<MedicalTestDto>
             {
                 Items = rows.Select(ToDto).ToList(),
                 Page = page,
-                PageSize = request.PageSize,
-                TotalCount = counts.TotalCount,
-                AllCount = counts.AllCount
+                PageSize = pageSize,
+                TotalCount = total,
+                AllCount = allCount
             };
         }
 
@@ -127,9 +139,9 @@ namespace HospitalManagement.Repositories
         private static MedicalTestDto ToDto(MedicalTest m) => new()
         {
             Id = m.Id,
-            TestCode = $"T{m.Id:D4}",
+            TestCode = m.TestCode ?? $"T{m.SerialId}",
             RegistryId = m.RegistryId,
-            RegistryCode = $"H{m.RegistryId:D4}",
+            RegistryCode = m.RegistryCode ?? string.Empty,
             PatientName = m.PatientName ?? string.Empty,
             TestId = m.TestId,
             TestName = m.TestName ?? string.Empty,
@@ -137,5 +149,11 @@ namespace HospitalManagement.Repositories
             TestAmount = m.TestAmount,
             ResultRemarks = m.ResultRemarks
         };
+
+        private sealed class MedicalTestPagedRow : MedicalTest
+        {
+            public int TotalCount { get; set; }
+            public int AllCount { get; set; }
+        }
     }
 }

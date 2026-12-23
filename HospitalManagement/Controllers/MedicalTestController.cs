@@ -56,8 +56,6 @@ namespace HospitalManagement.Controllers
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] MedicalTestCreateDto? dto)
         {
-            if (dto is null)
-                return BadRequest(new ApiResponse<object> { Success = false, Message = "Invalid request body." });
 
             await _medicalTestService.CreateAsync(dto);
             return new JsonResult(new ApiResponse<object> { Success = true, Message = "Test saved successfully." })

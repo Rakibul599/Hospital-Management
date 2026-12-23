@@ -26,7 +26,9 @@
             <div class="col-12 col-sm-6 col-lg-2">
                 <label for="admitDate" class="hm-label">Admit Date <span class="req">*</span></label>
                 <input type="date" id="admitDate" name="admitDate" class="form-control"
-                       value="@DateTime.Today.ToString("yyyy-MM-dd")" />
+                       value="@DateTime.Today.ToString("yyyy-MM-dd")"
+                       min="@DateTime.Today.ToString("yyyy-MM-dd")"
+                       max="@DateTime.Today.AddDays(7).ToString("yyyy-MM-dd")" />
                 <div class="invalid-feedback" data-error-for="admitDate"></div>
             </div>
 
@@ -98,7 +100,7 @@
     <table id="registryTable" class="table hm-table mb-0 text-nowrap w-100">
         <thead>
             <tr>
-                <th>Registry ID</th>
+                <th>SL</th>
                 <th>Patient</th>
                 <th>Admit</th>
                 <th>Diagnosis</th>

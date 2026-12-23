@@ -91,7 +91,7 @@ hm.dtServer = function (selector, options) {
     let fixing = false;
     let table = null;
 
-    table = hm.dataTable(selector, {
+    table = hm.dataTable(selector, Object.assign({
         serverSide: true,
         searchDelay: 400,
         columns: options.columns,
@@ -160,7 +160,7 @@ hm.dtServer = function (selector, options) {
                     if (options.complete) options.complete();
                 });
         }
-    });
+    }, options.dtOptions));
 
     return {
         table: table,

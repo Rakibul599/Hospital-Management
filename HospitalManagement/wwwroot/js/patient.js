@@ -30,13 +30,13 @@
         },
         columns: [
             { data: "patientCode", render: hm.dtText },
-            { data: "fullName", render: hm.dtText },
+            { data: "fullName", render: hm.dtText, orderable: false },
             { data: "age", render: hm.dtText, className: "text-end" },
-            { data: "gender", render: hm.dtText },
-            { data: "bloodGroup", render: hm.dtText },
-            { data: "phone", render: hm.dtText, type: "string" },   // digits, but not a number
-            { data: "address", render: hm.dtText },
-            { data: "emergencyContract", render: hm.dtText, type: "string" }
+            { data: "gender", render: hm.dtText, orderable: false },
+            { data: "bloodGroup", render: hm.dtText, orderable: false },
+            { data: "phone", render: hm.dtText, type: "string", orderable: false },   // digits, but not a number
+            { data: "address", render: hm.dtText, orderable: false },
+            { data: "emergencyContract", render: hm.dtText, type: "string", orderable: false }
         ],
         createdRow: function (tr, p) {
             if (p.id === highlightId) $(tr).addClass("hm-row-new");

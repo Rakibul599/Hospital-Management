@@ -24,7 +24,7 @@ namespace HospitalManagement.Repositories
         Task<bool> PatientHasStatusAsync(long patientId, int status);
         Task<bool> CabinHasStatusAsync(string cabinNo, int status);
         Task<bool> ReleaseAsync(long id, DateTime releaseDate, int newStatus, decimal payment,
-            DateTime? dateOfDeath, string? reasonOfDeath, int expectedStatus);
+            DateTime? dateOfDeath, string? reasonOfDeath, int expectedStatus, bool releaseRegistry);
     }
 
     /// <summary>
@@ -33,48 +33,10 @@ namespace HospitalManagement.Repositories
     /// </summary>
     public class PatientRegistryRepository : IPatientRegistryRepository
     {
-        // Registry columns + patient and doctor names via JOIN (aliases = PatientRegistry properties)
-        private const string SelectWithJoins = @"
-            SELECT  r.Id, r.PatientId, r.DoctorId, r.AdmitDate, r.Diagnosis, r.CabinNo,
-                    r.CabinFeePerDay, r.DoctorFee, r.OtherCharges, r.PaidAmount,
-                    r.ReleaseDate, r.Status, r.CreationTime, r.ModificationTime,
-                    r.DateOfDeath, r.ReasonOfDeath,
-                    p.FullName       AS PatientName,
-                    p.Age            AS PatientAge,
-                    d.FullName       AS DoctorName,
-                    d.Specialization AS DoctorSpecialization,
-                    ISNULL((SELECT SUM(mt.TestAmount) FROM dbo.MedicalTests mt WHERE mt.RegistryId = r.Id), 0) AS TestsTotal
-            FROM    dbo.PatientRegistry r
-                    INNER JOIN dbo.Patient p ON p.Id = r.PatientId
-                    INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId";
-
-        // Registry list search: registry code (H0001), patient code (P0001) and name,
-        // diagnosis, doctor name / specialization, cabin. :Search is "%text%" or NULL.
-        private const string SearchWhere = @"
-            WHERE   :Search IS NULL
-               OR   'H' + FORMAT(r.Id, '0000') LIKE :Search
-               OR   'P' + FORMAT(r.PatientId, '0000') LIKE :Search
-               OR   p.FullName LIKE :Search
-               OR   r.Diagnosis LIKE :Search
-               OR   d.FullName LIKE :Search
-               OR   d.Specialization LIKE :Search
-               OR   r.CabinNo LIKE :Search";
-
-        // Sortable list columns (DataTables column name → SQL). Days and Due are worked
-        // out in C# from the bill, so they are not sortable.
+        // Sortable list columns (DataTables column name → SQL): SL only.
         private static readonly Dictionary<string, string> SortColumns = new()
         {
-            ["registryCode"] = "r.Id",
-            ["patientDisplay"] = "p.FullName",
-            ["admitDate"] = "r.AdmitDate",
-            ["diagnosis"] = "r.Diagnosis",
-            ["doctorDisplay"] = "d.FullName",
-            ["cabinNo"] = "r.CabinNo",
-            ["cabinFeePerDay"] = "r.CabinFeePerDay",
-            ["doctorFee"] = "r.DoctorFee",
-            ["releaseDate"] = "r.ReleaseDate",
-            ["statusText"] = "r.Status",
-            ["paidAmount"] = "r.PaidAmount"
+            ["registryCode"] = "r.SerialId"
         };
 
         private readonly ISession _session;
@@ -85,41 +47,87 @@ namespace HospitalManagement.Repositories
         }
 
         /// <summary>
-        /// Query 1: counts (matching + all). Query 2: the rows of the page (OFFSET/FETCH).
-        /// A page past the end is moved back to the last page.
+        /// One page of the Patient Registry list in a single query execution.
         /// </summary>
         public async Task<PagedResult<PatientRegistry>> GetPagedAsync(PageRequest request)
         {
-            var like = SqlPaging.LikePattern(request.Search);
+            var page = request.Page;
+            if (page < 1) page = 1;
 
-            IQuery countQuery = _session.CreateSQLQuery(@"
-                    SELECT  COUNT(*) AS TotalCount,
-                            (SELECT COUNT(*) FROM dbo.PatientRegistry) AS AllCount
-                    FROM    dbo.PatientRegistry r
-                            INNER JOIN dbo.Patient p ON p.Id = r.PatientId
-                            INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId" + SearchWhere + ";")
-                .SetParameter("Search", like, NHibernateUtil.String)
-                .SetResultTransformer(Transformers.AliasToBean<PageCountRow>());
+            var pageSize = request.PageSize;
+            if (pageSize < 1) pageSize = PageRequest.DefaultPageSize;
+            if (pageSize > 100) pageSize = 100;
 
-            var counts = await countQuery.UniqueResultAsync<PageCountRow>();
-            var page = SqlPaging.ClampPage(request.Page, request.PageSize, counts.TotalCount);
+            var search = request.Search?.Trim();
+            if (string.IsNullOrEmpty(search) == false && search.Length > PageRequest.MaxSearchLength)
+                search = search[..PageRequest.MaxSearchLength];
+            var like = SqlPaging.LikePattern(search);
 
-            IQuery pageQuery = _session.CreateSQLQuery(
-                    SelectWithJoins + SearchWhere + @"
-                    " + SqlPaging.OrderBy(request, SortColumns, "r.Id") + @"
-                    OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;")
-                .SetParameter("Search", like, NHibernateUtil.String)
-                .SetParameter("Skip", (page - 1) * request.PageSize, NHibernateUtil.Int32)
-                .SetParameter("Take", request.PageSize, NHibernateUtil.Int32)
-                .SetResultTransformer(Transformers.AliasToBean<PatientRegistry>());
+            var whereSql = string.Empty;
+            var countCols = "COUNT(*) OVER() AS TotalCount, 0 AS AllCount";
+            if (string.IsNullOrEmpty(like) == false)
+            {
+                whereSql = "WHERE ('H' + CAST(r.SerialId AS VARCHAR(20)) LIKE :Search OR 'P' + CAST(p.SerialId AS VARCHAR(20)) LIKE :Search OR p.FullName LIKE :Search OR r.Diagnosis LIKE :Search OR d.FullName LIKE :Search OR d.Specialization LIKE :Search OR r.CabinNo LIKE :Search)";
+                countCols = "COUNT(*) OVER() AS TotalCount, (SELECT COUNT(*) FROM dbo.PatientRegistry) AS AllCount";
+            }
+
+            var sql = $@"
+                SELECT  r.Id, r.SerialId, r.PatientId, r.DoctorId, r.AdmitDate, r.Diagnosis, r.CabinNo,
+                        r.CabinFeePerDay, r.DoctorFee, r.OtherCharges,
+                        ISNULL((SELECT SUM(tx.Amount) FROM dbo.Transactions tx WHERE tx.RegistryId = r.Id), 0) AS PaidAmount,
+                        r.ReleaseDate, r.Status, r.CreationTime, r.ModificationTime,
+                        r.DateOfDeath, r.ReasonOfDeath,
+                        CONCAT('H', r.SerialId) AS RegistryCode,
+                        CONCAT('P', p.SerialId, N' — ', p.FullName) AS PatientDisplay,
+                        p.FullName       AS PatientName,
+                        p.Age            AS PatientAge,
+                        CASE WHEN NULLIF(TRIM(d.Specialization), N'') IS NULL
+                             THEN d.FullName
+                             ELSE CONCAT(d.FullName, N' (', d.Specialization, N')')
+                        END              AS DoctorDisplay,
+                        d.FullName       AS DoctorName,
+                        d.Specialization AS DoctorSpecialization,
+                        ISNULL((SELECT SUM(mt.TestAmount) FROM dbo.MedicalTests mt WHERE mt.RegistryId = r.Id), 0) AS TestsTotal,
+                        {countCols}
+                FROM    dbo.PatientRegistry r
+                        INNER JOIN dbo.Patient p ON p.Id = r.PatientId
+                        INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId
+                {whereSql}
+                {SqlPaging.OrderBy(request, SortColumns, "r.Id")}
+                OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;";
+
+            Task<IList<PatientRegistryPagedRow>> RunAsync(long skip, int take)
+            {
+                IQuery query = _session.CreateSQLQuery(sql)
+                    .SetParameter("Skip", skip, NHibernateUtil.Int64)
+                    .SetParameter("Take", take, NHibernateUtil.Int32)
+                    .SetResultTransformer(Transformers.AliasToBean<PatientRegistryPagedRow>());
+
+                if (string.IsNullOrEmpty(like) == false)
+                    query.SetParameter("Search", like, NHibernateUtil.String);
+
+                return query.ListAsync<PatientRegistryPagedRow>();
+            }
+
+            (var rows, page) = await SqlPaging.ListPageAsync(page, pageSize, RunAsync, r => r.TotalCount);
+            var total = 0;
+            var allCount = 0;
+
+            if (rows.Count > 0)
+            {
+                total = rows[0].TotalCount;
+                allCount = total;
+                if (string.IsNullOrEmpty(like) == false)
+                    allCount = rows[0].AllCount;
+            }
 
             return new PagedResult<PatientRegistry>
             {
-                Items = await pageQuery.ListAsync<PatientRegistry>(),
+                Items = rows,
                 Page = page,
-                PageSize = request.PageSize,
-                TotalCount = counts.TotalCount,
-                AllCount = counts.AllCount
+                PageSize = pageSize,
+                TotalCount = total,
+                AllCount = allCount
             };
         }
 
@@ -129,7 +137,7 @@ namespace HospitalManagement.Repositories
         public async Task<IEnumerable<RegistryDropdownDto>> GetDropdownByStatusAsync(int status)
         {
             const string sql = @"
-                SELECT  r.Id, p.FullName AS PatientName, r.AdmitDate, r.Diagnosis
+                SELECT  r.Id, CONCAT('H', r.SerialId) AS RegistryCode, p.FullName AS PatientName, r.AdmitDate, r.Diagnosis
                 FROM    dbo.PatientRegistry r
                         INNER JOIN dbo.Patient p ON p.Id = r.PatientId
                 WHERE   r.Status = :Status
@@ -143,7 +151,7 @@ namespace HospitalManagement.Repositories
             return rows.Select(r => new RegistryDropdownDto
                        {
                            Id = r.Id,
-                           RegistryCode = $"H{r.Id:D4}",
+                           RegistryCode = r.RegistryCode,
                            PatientName = r.PatientName,
                            AdmitDate = DateDisplay.Format(r.AdmitDate),
                            Diagnosis = r.Diagnosis
@@ -154,7 +162,8 @@ namespace HospitalManagement.Repositories
         public async Task<RegistryBillInfo?> GetBillInfoAsync(long id)
         {
             const string sql = @"
-                SELECT  r.AdmitDate, r.CabinFeePerDay, r.DoctorFee, r.OtherCharges, r.PaidAmount,
+                SELECT  r.AdmitDate, r.CabinFeePerDay, r.DoctorFee, r.OtherCharges,
+                        ISNULL((SELECT SUM(tx.Amount) FROM dbo.Transactions tx WHERE tx.RegistryId = r.Id), 0) AS PaidAmount,
                         ISNULL((SELECT SUM(mt.TestAmount) FROM dbo.MedicalTests mt WHERE mt.RegistryId = r.Id), 0) AS TestsTotal
                 FROM    dbo.PatientRegistry r
                 WHERE   r.Id = :Id;";
@@ -213,15 +222,22 @@ namespace HospitalManagement.Repositories
 
         public async Task InsertAsync(PatientRegistry registry)
         {
-            const string sql = @"
+            const string insertRegistrySql = @"
                 INSERT INTO dbo.PatientRegistry
                     (PatientId, DoctorId, AdmitDate, Diagnosis, CabinNo, CabinFeePerDay,
-                     DoctorFee, OtherCharges, PaidAmount, ReleaseDate, Status, CreationTime, ModificationTime)
+                     DoctorFee, OtherCharges, ReleaseDate, Status, CreationTime, ModificationTime)
+                OUTPUT INSERTED.Id
                 VALUES
                     (:PatientId, :DoctorId, :AdmitDate, :Diagnosis, :CabinNo, :CabinFeePerDay,
-                     :DoctorFee, :OtherCharges, :PaidAmount, NULL, :Status, GETDATE(), GETDATE());";
+                     :DoctorFee, :OtherCharges, NULL, :Status, GETDATE(), GETDATE());";
 
-            IQuery query = _session.CreateSQLQuery(sql)
+            const string insertTxSql = @"
+                INSERT INTO dbo.Transactions (RegistryId, Amount, PaymentDate)
+                VALUES (:RegistryId, :Amount, :PaymentDate);";
+
+            using var tx = _session.BeginTransaction();
+
+            var registryId = await _session.CreateSQLQuery(insertRegistrySql)
                 .SetParameter("PatientId", registry.PatientId, NHibernateUtil.Int64)
                 .SetParameter("DoctorId", registry.DoctorId, NHibernateUtil.Int32)
                 .SetParameter("AdmitDate", registry.AdmitDate, NHibernateUtil.DateTime)
@@ -230,10 +246,19 @@ namespace HospitalManagement.Repositories
                 .SetParameter("CabinFeePerDay", registry.CabinFeePerDay, NHibernateUtil.Decimal)
                 .SetParameter("DoctorFee", registry.DoctorFee, NHibernateUtil.Decimal)
                 .SetParameter("OtherCharges", registry.OtherCharges, NHibernateUtil.Decimal)
-                .SetParameter("PaidAmount", registry.PaidAmount, NHibernateUtil.Decimal)
-                .SetParameter("Status", registry.Status, NHibernateUtil.Int32);
+                .SetParameter("Status", registry.Status, NHibernateUtil.Int32)
+                .UniqueResultAsync<long>();
 
-            await query.ExecuteUpdateAsync();
+            if (registry.PaidAmount > 0)
+            {
+                await _session.CreateSQLQuery(insertTxSql)
+                    .SetParameter("RegistryId", registryId, NHibernateUtil.Int64)
+                    .SetParameter("Amount", registry.PaidAmount, NHibernateUtil.Decimal)
+                    .SetParameter("PaymentDate", registry.AdmitDate, NHibernateUtil.DateTime)
+                    .ExecuteUpdateAsync();
+            }
+
+            await tx.CommitAsync();
         }
 
         public async Task<bool> PatientHasStatusAsync(long patientId, int status)
@@ -267,39 +292,63 @@ namespace HospitalManagement.Repositories
         }
 
         /// <summary>
-        /// Sets release date and status, and adds the payment to PaidAmount.
-        /// Only updates a row still in expectedStatus, so the same admission
-        /// cannot be released twice. Returns false if no row was updated.
+        /// Records the payment in dbo.Transactions, and if releaseRegistry is true
+        /// sets ReleaseDate and Status on dbo.PatientRegistry.
         /// </summary>
         public async Task<bool> ReleaseAsync(long id, DateTime releaseDate, int newStatus, decimal payment,
-            DateTime? dateOfDeath, string? reasonOfDeath, int expectedStatus)
+            DateTime? dateOfDeath, string? reasonOfDeath, int expectedStatus, bool releaseRegistry)
         {
-            const string sql = @"
+            const string insertTxSql = @"
+                INSERT INTO dbo.Transactions (RegistryId, Amount, PaymentDate)
+                VALUES (:RegistryId, :Amount, :PaymentDate);";
+
+            const string releaseSql = @"
                 UPDATE dbo.PatientRegistry
                 SET    ReleaseDate      = :ReleaseDate,
                        Status           = :NewStatus,
-                       PaidAmount       = PaidAmount + :Payment,
                        DateOfDeath      = :DateOfDeath,
                        ReasonOfDeath    = :ReasonOfDeath,
                        ModificationTime = GETDATE()
                 WHERE  Id = :Id AND Status = :ExpectedStatus;";
 
-            IQuery query = _session.CreateSQLQuery(sql)
-                .SetParameter("Id", id, NHibernateUtil.Int64)
-                .SetParameter("ReleaseDate", releaseDate, NHibernateUtil.DateTime)
-                .SetParameter("NewStatus", newStatus, NHibernateUtil.Int32)
-                .SetParameter("Payment", payment, NHibernateUtil.Decimal)
-                .SetParameter("DateOfDeath", dateOfDeath?.Date, NHibernateUtil.Date)
-                .SetParameter("ReasonOfDeath", reasonOfDeath, NHibernateUtil.AnsiString)
-                .SetParameter("ExpectedStatus", expectedStatus, NHibernateUtil.Int32);
+            using var tx = _session.BeginTransaction();
 
-            return await query.ExecuteUpdateAsync() == 1;
+            if (releaseRegistry)
+            {
+                var updated = await _session.CreateSQLQuery(releaseSql)
+                    .SetParameter("Id", id, NHibernateUtil.Int64)
+                    .SetParameter("ReleaseDate", releaseDate, NHibernateUtil.DateTime)
+                    .SetParameter("NewStatus", newStatus, NHibernateUtil.Int32)
+                    .SetParameter("DateOfDeath", dateOfDeath?.Date, NHibernateUtil.Date)
+                    .SetParameter("ReasonOfDeath", reasonOfDeath, NHibernateUtil.AnsiString)
+                    .SetParameter("ExpectedStatus", expectedStatus, NHibernateUtil.Int32)
+                    .ExecuteUpdateAsync();
+
+                if (updated != 1)
+                {
+                    await tx.RollbackAsync();
+                    return false;
+                }
+            }
+
+            if (payment > 0)
+            {
+                await _session.CreateSQLQuery(insertTxSql)
+                    .SetParameter("RegistryId", id, NHibernateUtil.Int64)
+                    .SetParameter("Amount", payment, NHibernateUtil.Decimal)
+                    .SetParameter("PaymentDate", releaseDate, NHibernateUtil.DateTime)
+                    .ExecuteUpdateAsync();
+            }
+
+            await tx.CommitAsync();
+            return true;
         }
 
         // ---------- Row shapes for AliasToBean (aliases = property names) ----------
         private sealed class DropdownRow
         {
             public long Id { get; set; }
+            public string RegistryCode { get; set; } = string.Empty;
             public string PatientName { get; set; } = string.Empty;
             public DateTime AdmitDate { get; set; }
             public string Diagnosis { get; set; } = string.Empty;
@@ -308,6 +357,12 @@ namespace HospitalManagement.Repositories
         private sealed class ExistsRow
         {
             public int Found { get; set; }
+        }
+
+        private sealed class PatientRegistryPagedRow : PatientRegistry
+        {
+            public int TotalCount { get; set; }
+            public int AllCount { get; set; }
         }
     }
 }

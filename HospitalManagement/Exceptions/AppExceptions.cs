@@ -12,6 +12,12 @@ namespace HospitalManagement.Exceptions
         {
             Errors = errors;
         }
+
+        public AppValidationException(string field, string message)
+            : base(message)
+        {
+            Errors = new Dictionary<string, string[]> { [field] = [message] };
+        }
     }
 
     /// <summary>

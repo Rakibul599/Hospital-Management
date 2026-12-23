@@ -44,80 +44,44 @@ namespace HospitalManagement.Services
         }
 
         // ---------------------------------------------------------------
-        // Validation: returns a ready-to-insert entity or throws
-        // AppValidationException with every field error.
+        // Validation (fail-fast: cheap field checks before DB checks)
         // ---------------------------------------------------------------
         private async Task<MedicalTest> ValidateAsync(MedicalTestCreateDto dto)
         {
-            var errors = new Dictionary<string, List<string>>();
-            void Add(string field, string message)
-            {
-                if (!errors.TryGetValue(field, out var list))
-                    errors[field] = list = new List<string>();
-                list.Add(message);
-            }
-
-            // Patient registry: required, must exist, patient must still be admitted (true/false checks)
-            var registryOk = false;
             if (dto.RegistryId is not long registryId)
-            {
-                Add(nameof(dto.RegistryId), "Patient registry is required.");
-            }
-            else if (!await _registryRepository.ExistsAsync(registryId))
-            {
-                Add(nameof(dto.RegistryId), "Selected patient registry does not exist.");
-            }
-            else if (!await _registryRepository.HasStatusAsync(registryId, (int)RegistryStatus.Admitted))
-            {
-                Add(nameof(dto.RegistryId), "Tests can be added only for admitted patients.");
-            }
-            else
-            {
-                registryOk = true;
-            }
-
-            // Test: required, must exist and be active (true/false checks).
-            // The price is taken from the catalog when the record is inserted.
+                throw new AppValidationException(nameof(dto.RegistryId), "Patient registry is required.");
             if (dto.TestId is not int testId)
-            {
-                Add(nameof(dto.TestId), "Test name is required.");
-            }
-            else if (!await _testCatalogRepository.ExistsAsync(testId))
-            {
-                Add(nameof(dto.TestId), "Selected test does not exist.");
-            }
-            else if (!await _testCatalogRepository.HasStatusAsync(testId, (int)TestCatalogStatus.Active))
-            {
-                Add(nameof(dto.TestId), "Selected test is not available.");
-            }
+                throw new AppValidationException(nameof(dto.TestId), "Test name is required.");
 
-            // Test date: required, valid, not before admit date, not in the future
-            DateTime testDate = default;
             var dateText = dto.TestDate?.Trim();
             if (string.IsNullOrEmpty(dateText))
-                Add(nameof(dto.TestDate), "Test date is required.");
-            else if (!DateTime.TryParseExact(dateText, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out testDate))
-                Add(nameof(dto.TestDate), "Test date is not a valid date.");
-            else if (testDate.Date > DateTime.Today)
-                Add(nameof(dto.TestDate), "Test date cannot be in the future.");
-            else if (registryOk && await _registryRepository.IsBeforeAdmitDateAsync(dto.RegistryId!.Value, testDate))
-                Add(nameof(dto.TestDate), "Test date cannot be before the admit date.");
+                throw new AppValidationException(nameof(dto.TestDate), "Test date is required.");
+            if (!DateTime.TryParseExact(dateText, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var testDate))
+                throw new AppValidationException(nameof(dto.TestDate), "Test date is not a valid date.");
+            if (testDate.Date > DateTime.Today)
+                throw new AppValidationException(nameof(dto.TestDate), "Test date cannot be in the future.");
 
-            // Result / remarks: optional, max 250 (NVARCHAR, any language)
             var remarks = dto.ResultRemarks?.Trim();
-            if (!string.IsNullOrEmpty(remarks) && remarks.Length > ResultRemarksMaxLength)
-                Add(nameof(dto.ResultRemarks), $"Result / remarks cannot exceed {ResultRemarksMaxLength} characters.");
+            if (string.IsNullOrEmpty(remarks) == false && remarks.Length > ResultRemarksMaxLength)
+                throw new AppValidationException(nameof(dto.ResultRemarks), $"Result / remarks cannot exceed {ResultRemarksMaxLength} characters.");
 
-            if (errors.Count > 0)
-            {
-                throw new AppValidationException(
-                    errors.ToDictionary(e => e.Key, e => e.Value.ToArray()));
-            }
+            // DB checks
+            if (!await _registryRepository.ExistsAsync(registryId))
+                throw new AppValidationException(nameof(dto.RegistryId), "Selected patient registry does not exist.");
+            if (!await _registryRepository.HasStatusAsync(registryId, (int)RegistryStatus.Admitted))
+                throw new AppValidationException(nameof(dto.RegistryId), "Tests can be added only for admitted patients.");
+            if (await _registryRepository.IsBeforeAdmitDateAsync(registryId, testDate))
+                throw new AppValidationException(nameof(dto.TestDate), "Test date cannot be before the admit date.");
+
+            if (!await _testCatalogRepository.ExistsAsync(testId))
+                throw new AppValidationException(nameof(dto.TestId), "Selected test does not exist.");
+            if (!await _testCatalogRepository.HasStatusAsync(testId, (int)TestCatalogStatus.Active))
+                throw new AppValidationException(nameof(dto.TestId), "Selected test is not available.");
 
             return new MedicalTest
             {
-                RegistryId = dto.RegistryId!.Value,
-                TestId = dto.TestId!.Value,
+                RegistryId = registryId,
+                TestId = testId,
                 TestDate = testDate.Date,
                 ResultRemarks = string.IsNullOrEmpty(remarks) ? null : remarks
             };

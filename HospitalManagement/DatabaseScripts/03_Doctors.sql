@@ -15,11 +15,29 @@ BEGIN
         FullName         NVARCHAR(100)  NOT NULL,
         Specialization   NVARCHAR(100)  NULL,
         Status           INT            NOT NULL CONSTRAINT DF_Doctors_Status       DEFAULT 10,
-        CreationTime     DATETIME2      NOT NULL CONSTRAINT DF_Doctors_CreationTime DEFAULT GETDATE(),
-        ModificationTime DATETIME2      NULL,
+        CreationTime     DATETIME       NOT NULL CONSTRAINT DF_Doctors_CreationTime DEFAULT GETDATE(),
+        ModificationTime DATETIME       NULL,
 
         CONSTRAINT PK_Doctors PRIMARY KEY (Id)
     );
+END
+GO
+
+-- ---------- Upgrade: DATETIME2 -> DATETIME ----------
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Doctors')
+           AND name = N'CreationTime' AND system_type_id = TYPE_ID(N'datetime2'))
+BEGIN
+    IF OBJECT_ID(N'dbo.DF_Doctors_CreationTime', N'D') IS NOT NULL
+        ALTER TABLE dbo.Doctors DROP CONSTRAINT DF_Doctors_CreationTime;
+    ALTER TABLE dbo.Doctors ALTER COLUMN CreationTime DATETIME NOT NULL;
+    ALTER TABLE dbo.Doctors ADD CONSTRAINT DF_Doctors_CreationTime DEFAULT GETDATE() FOR CreationTime;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Doctors')
+           AND name = N'ModificationTime' AND system_type_id = TYPE_ID(N'datetime2'))
+BEGIN
+    ALTER TABLE dbo.Doctors ALTER COLUMN ModificationTime DATETIME NULL;
 END
 GO
 

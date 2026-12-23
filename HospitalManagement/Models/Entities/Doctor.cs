@@ -2,11 +2,11 @@ namespace HospitalManagement.Models.Entities
 {
     public class Doctor
     {
-        public int Id { get; set; }
-        public string? FullName { get; set; } 
-        public string? Specialization { get; set; }
-        public int Status { get; set; }
-        public DateTime CreationTime { get; set; }
-        public DateTime? ModificationTime { get; set; }
+        public virtual int Id { get; set; }
+        public virtual string? FullName { get; set; } 
+        public virtual string? Specialization { get; set; }
+        public virtual int Status { get; set; }
+        public virtual DateTime CreationTime { get; set; }
+        public virtual DateTime? ModificationTime { get; set; }
     }
 }

@@ -72,6 +72,16 @@
             <div class="invalid-feedback" data-error-for="payment"></div>
         </div>
 
+        <div class="hm-filter-field">
+            <label for="pageSize" class="hm-label">Show</label>
+            <select id="pageSize" name="pageSize" class="form-select">
+                <option value="10" selected>10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+            </select>
+        </div>
+
         <div class="hm-filter-btn">
             <button type="submit" id="btnView" class="btn hm-btn-primary">View</button>
         </div>
@@ -81,7 +91,7 @@
     <table id="reportTable" class="table hm-table mb-0 text-nowrap w-100">
         <thead>
             <tr>
-                <th>Patient ID</th>
+                <th>SL</th>
                 <th>Name</th>
                 <th class="text-end">Age</th>
                 <th>Gender</th>

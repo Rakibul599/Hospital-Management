@@ -79,9 +79,9 @@ namespace HospitalManagement.Controllers
         {
 
 
-            await _registryService.ReleaseAsync(id, dto);
-            // The page reloads the list itself, so only the message is returned
-            return Json(new ApiResponse<object> { Success = true, Message = "Patient released successfully." });
+            var released = await _registryService.ReleaseAsync(id, dto);
+            var message = released ? "Patient released successfully." : "Partial payment recorded successfully.";
+            return Json(new ApiResponse<object> { Success = true, Message = message });
         }
 
 

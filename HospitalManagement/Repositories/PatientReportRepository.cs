@@ -25,11 +25,31 @@ namespace HospitalManagement.Repositories
     /// </summary>
     public class PatientReportRepository : IPatientReportRepository
     {
-        // Filtered admissions with their bill. Used by both report queries below.
-        private const string ReportCte = @"
+        private static string BuildReportCte(DateTime? fromDate, DateTime? toDate, int? status)
+        {
+            var conditions = new List<string>();
+            if (fromDate is not null) conditions.Add("r.AdmitDate >= :FromDate");
+            if (toDate is not null) conditions.Add("r.AdmitDate < DATEADD(DAY, 1, :ToDate)");
+            if (status is not null) conditions.Add("r.Status = :Status");
+
+            var baseWhere = string.Empty;
+            if (conditions.Count > 0)
+                baseWhere = "WHERE " + string.Join(" AND ", conditions);
+
+            var txConditions = new List<string>();
+            if (fromDate is not null) txConditions.Add("PaymentDate >= :FromDate");
+            if (toDate is not null) txConditions.Add("PaymentDate < DATEADD(DAY, 1, :ToDate)");
+
+            var txWhere = string.Empty;
+            if (txConditions.Count > 0)
+                txWhere = "WHERE " + string.Join(" AND ", txConditions);
+
+            return $@"
                 WITH Base AS (
                     SELECT  r.Id            AS RegistryId,
+                            r.SerialId      AS RegistrySerialId,
                             r.PatientId,
+                            p.SerialId      AS PatientSerialId,
                             p.FullName      AS PatientName,
                             p.Age,
                             p.Gender,
@@ -43,21 +63,25 @@ namespace HospitalManagement.Repositories
                             r.CabinFeePerDay,
                             r.DoctorFee,
                             r.OtherCharges,
-                            r.PaidAmount,
-                            ISNULL(t.TestCount, 0) AS TestCount,
-                            ISNULL(t.TestTotal, 0) AS TestTotal,
+                            ISNULL(tx.PaidAmount, 0) AS PaidAmount,
+                            ISNULL(t.TestCount, 0)   AS TestCount,
+                            ISNULL(t.TestTotal, 0)   AS TestTotal,
                             DATEDIFF(DAY, r.AdmitDate, ISNULL(r.ReleaseDate, :Now)) AS DayDiff
                     FROM    dbo.PatientRegistry r
                             INNER JOIN dbo.Patient p ON p.Id = r.PatientId
                             INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId
                             LEFT JOIN (
+                                SELECT  RegistryId, SUM(Amount) AS PaidAmount
+                                FROM    dbo.Transactions
+                                {txWhere}
+                                GROUP BY RegistryId
+                            ) tx ON tx.RegistryId = r.Id
+                            LEFT JOIN (
                                 SELECT  RegistryId, COUNT(*) AS TestCount, SUM(TestAmount) AS TestTotal
                                 FROM    dbo.MedicalTests
                                 GROUP BY RegistryId
                             ) t ON t.RegistryId = r.Id
-                    WHERE   (:FromDate IS NULL OR r.AdmitDate >= :FromDate)
-                      AND   (:ToDate   IS NULL OR r.AdmitDate <  DATEADD(DAY, 1, :ToDate))
-                      AND   (:Status   IS NULL OR r.Status = :Status)
+                    {baseWhere}
                 ),
                 Bill AS (
                     SELECT  b.*,
@@ -70,11 +94,7 @@ namespace HospitalManagement.Repositories
                             CASE WHEN x.TotalBill - x.PaidAmount > 0 THEN x.TotalBill - x.PaidAmount ELSE 0 END AS DueAmount
                     FROM    Bill x
                 )";
-
-        private const string PaymentWhere = @"
-                WHERE   (:HasDue IS NULL
-                         OR (:HasDue = 1 AND DueAmount > 0)
-                         OR (:HasDue = 0 AND DueAmount = 0))";
+        }
 
         private readonly ISession _session;
 
@@ -83,26 +103,14 @@ namespace HospitalManagement.Repositories
             _session = session;
         }
 
-        // Report table search (on top of the filter): patient code (P0001) and name,
-        // registry code (H0001), diagnosis, doctor, cabin. :Search is "%text%" or NULL.
-        private const string SearchAnd = @"
-                  AND   (:Search IS NULL
-                         OR 'P' + FORMAT(PatientId, '0000') LIKE :Search
-                         OR PatientName LIKE :Search
-                         OR 'H' + FORMAT(RegistryId, '0000') LIKE :Search
-                         OR Diagnosis LIKE :Search
-                         OR DoctorName LIKE :Search
-                         OR DoctorSpecialization LIKE :Search
-                         OR CabinNo LIKE :Search)";
-
         // Sortable report columns (DataTables column name → Report CTE column)
         private static readonly Dictionary<string, string> SortColumns = new()
         {
-            ["patientCode"] = "PatientId",
+            ["patientCode"] = "PatientSerialId",
             ["patientName"] = "PatientName",
             ["age"] = "Age",
             ["gender"] = "Gender",
-            ["registryCode"] = "RegistryId",
+            ["registryCode"] = "RegistrySerialId",
             ["diagnosis"] = "Diagnosis",
             ["doctorDisplay"] = "DoctorName",
             ["cabinNo"] = "CabinNo",
@@ -118,69 +126,102 @@ namespace HospitalManagement.Repositories
 
         /// <summary>
         /// Summary + grand total cover the whole filtered report (search does not change them).
-        /// The rows are one page of the filtered report, narrowed by the search text.
-        /// Query 1: summary / totals. Query 2: count after search (only when searching).
-        /// Query 3: the rows of the page (OFFSET/FETCH).
+        /// Query 1: summary / totals. Query 2: paged rows + matching count (COUNT(*) OVER()).
         /// </summary>
         public async Task<PatientReportDto> GetReportAsync(
             DateTime? fromDate, DateTime? toDate, int? status, bool? hasDue,
             DateTime now, int admittedStatus, int deceasedStatus, PageRequest page)
         {
-            var like = SqlPaging.LikePattern(page.Search);
+            var pageNo = page.Page;
+            if (pageNo < 1) pageNo = 1;
+
+            var pageSize = page.PageSize;
+            if (pageSize < 1) pageSize = PageRequest.DefaultPageSize;
+            if (pageSize > 100) pageSize = 100;
+
+            var search = page.Search?.Trim();
+            if (string.IsNullOrEmpty(search) == false && search.Length > PageRequest.MaxSearchLength)
+                search = search[..PageRequest.MaxSearchLength];
+            var like = SqlPaging.LikePattern(search);
+
+            var cte = BuildReportCte(fromDate, toDate, status);
+
+            var reportConditions = new List<string>();
+            if (hasDue is not null)
+            {
+                if (hasDue.Value)
+                    reportConditions.Add("DueAmount > 0");
+                else
+                    reportConditions.Add("DueAmount = 0");
+            }
+
+            var paymentWhere = string.Empty;
+            if (reportConditions.Count > 0)
+                paymentWhere = "WHERE " + string.Join(" AND ", reportConditions);
 
             // 1) Summary cards + grand total (one row)
-            const string totalsSql = ReportCte + @"
-                SELECT  COUNT(*)                                                    AS Records,
-                        COUNT(DISTINCT PatientId)                                   AS TotalPatients,
-                        ISNULL(SUM(CASE WHEN Status = :AdmittedStatus THEN 1 ELSE 0 END), 0) AS CurrentlyAdmitted,
-                        ISNULL(SUM(CASE WHEN Status = :DeceasedStatus THEN 1 ELSE 0 END), 0) AS Deceased,
-                        ISNULL(SUM(TestCount), 0)                                   AS Tests,
-                        ISNULL(SUM(TestTotal), 0)                                   AS TestTotal,
-                        ISNULL(SUM(TotalBill), 0)                                   AS TotalBill,
-                        ISNULL(SUM(PaidAmount), 0)                                  AS Paid,
-                        ISNULL(SUM(DueAmount), 0)                                   AS Due
-                FROM    Report" + PaymentWhere + ";";
+            var totalsSql = $@"
+                {cte}
+                SELECT  COUNT(*)                                                              AS Records,
+                        COUNT(DISTINCT PatientId)                                             AS TotalPatients,
+                        ISNULL(SUM(CASE WHEN Status = :AdmittedStatus THEN 1 ELSE 0 END), 0)  AS CurrentlyAdmitted,
+                        ISNULL(SUM(CASE WHEN Status = :DeceasedStatus THEN 1 ELSE 0 END), 0)  AS Deceased,
+                        ISNULL(SUM(TestCount), 0)                                             AS Tests,
+                        ISNULL(SUM(TestTotal), 0)                                             AS TestTotal,
+                        ISNULL(SUM(TotalBill), 0)                                             AS TotalBill,
+                        ISNULL(SUM(PaidAmount), 0)                                            AS Paid,
+                        ISNULL(SUM(DueAmount), 0)                                             AS Due
+                FROM    Report
+                {paymentWhere};";
 
-            IQuery totalsQuery = SetFilter(_session.CreateSQLQuery(totalsSql), fromDate, toDate, status, hasDue, now)
+            IQuery totalsQuery = SetFilter(_session.CreateSQLQuery(totalsSql), fromDate, toDate, status, now)
                 .SetParameter("AdmittedStatus", admittedStatus, NHibernateUtil.Int32)
                 .SetParameter("DeceasedStatus", deceasedStatus, NHibernateUtil.Int32)
                 .SetResultTransformer(Transformers.AliasToBean<TotalsRow>());
 
             var t = await totalsQuery.UniqueResultAsync<TotalsRow>();
 
-            // 2) Rows left after the search (no extra query without a search)
-            var matching = t.Records;
-            if (like is not null)
-            {
-                IQuery countQuery = SetFilter(_session.CreateSQLQuery(
-                        ReportCte + @"
-                        SELECT  COUNT(*) AS TotalCount, 0 AS AllCount
-                        FROM    Report" + PaymentWhere + SearchAnd + ";"),
-                        fromDate, toDate, status, hasDue, now)
-                    .SetParameter("Search", like, NHibernateUtil.String)
-                    .SetResultTransformer(Transformers.AliasToBean<PageCountRow>());
+            // 2) The rows of the page + TotalCount in a single query
+            if (string.IsNullOrEmpty(like) == false)
+                reportConditions.Add("('P' + CAST(PatientSerialId AS VARCHAR(20)) LIKE :Search OR PatientName LIKE :Search OR 'H' + CAST(RegistrySerialId AS VARCHAR(20)) LIKE :Search OR Diagnosis LIKE :Search OR DoctorName LIKE :Search OR DoctorSpecialization LIKE :Search OR CabinNo LIKE :Search)");
 
-                matching = (await countQuery.UniqueResultAsync<PageCountRow>()).TotalCount;
+            var rowsWhere = string.Empty;
+            if (reportConditions.Count > 0)
+                rowsWhere = "WHERE " + string.Join(" AND ", reportConditions);
+
+            var rowsSql = $@"
+                {cte}
+                SELECT  RegistryId, RegistrySerialId, PatientId, PatientSerialId, PatientName, Age, Gender, Diagnosis,
+                        DoctorName, DoctorSpecialization, CabinNo, AdmitDate, ReleaseDate,
+                        Status, TestCount, TestTotal, TotalBill, PaidAmount, DueAmount,
+                        COUNT(*) OVER() AS TotalCount
+                FROM    Report
+                {rowsWhere}
+                {SqlPaging.OrderBy(page, SortColumns, "RegistryId")}
+                OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;";
+
+            Task<IList<ReportRow>> RunAsync(long skip, int take)
+            {
+                IQuery rowsQuery = SetFilter(_session.CreateSQLQuery(rowsSql), fromDate, toDate, status, now)
+                    .SetParameter("Skip", skip, NHibernateUtil.Int64)
+                    .SetParameter("Take", take, NHibernateUtil.Int32)
+                    .SetResultTransformer(Transformers.AliasToBean<ReportRow>());
+
+                if (string.IsNullOrEmpty(like) == false)
+                    rowsQuery.SetParameter("Search", like, NHibernateUtil.String);
+
+                return rowsQuery.ListAsync<ReportRow>();
             }
 
-            var pageNo = SqlPaging.ClampPage(page.Page, page.PageSize, matching);
+            (var rows, pageNo) = await SqlPaging.ListPageAsync(pageNo, pageSize, RunAsync, r => r.TotalCount);
 
-            // 3) The rows of the page (only the columns the table shows)
-            IQuery rowsQuery = SetFilter(_session.CreateSQLQuery(
-                    ReportCte + @"
-                    SELECT  RegistryId, PatientId, PatientName, Age, Gender, Diagnosis,
-                            DoctorName, DoctorSpecialization, CabinNo, AdmitDate, ReleaseDate,
-                            Status, TestCount, TestTotal, TotalBill, PaidAmount, DueAmount
-                    FROM    Report" + PaymentWhere + SearchAnd + @"
-                    " + SqlPaging.OrderBy(page, SortColumns, "RegistryId") + @"
-                    OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;"),
-                    fromDate, toDate, status, hasDue, now)
-                .SetParameter("Search", like, NHibernateUtil.String)
-                .SetParameter("Skip", (pageNo - 1) * page.PageSize, NHibernateUtil.Int32)
-                .SetParameter("Take", page.PageSize, NHibernateUtil.Int32)
-                .SetResultTransformer(Transformers.AliasToBean<ReportRow>());
-
-            var rows = await rowsQuery.ListAsync<ReportRow>();
+            var matching = t.Records;
+            if (string.IsNullOrEmpty(like) == false)
+            {
+                matching = 0;
+                if (rows.Count > 0)
+                    matching = rows[0].TotalCount;
+            }
 
             return new PatientReportDto
             {
@@ -188,7 +229,7 @@ namespace HospitalManagement.Repositories
                 {
                     Items = rows.Select(ToRowDto).ToList(),
                     Page = pageNo,
-                    PageSize = page.PageSize,
+                    PageSize = pageSize,
                     TotalCount = matching,
                     AllCount = t.Records
                 },
@@ -213,21 +254,25 @@ namespace HospitalManagement.Repositories
             };
         }
 
-        // Report filter parameters (used by both report queries)
+        // Report filter parameters (only bind parameters present in the SQL)
         private static IQuery SetFilter(IQuery query, DateTime? fromDate, DateTime? toDate,
-            int? status, bool? hasDue, DateTime now) =>
-            query.SetParameter("FromDate", fromDate?.Date, NHibernateUtil.Date)
-                 .SetParameter("ToDate", toDate?.Date, NHibernateUtil.Date)
-                 .SetParameter("Status", status, NHibernateUtil.Int32)
-                 .SetParameter("HasDue", hasDue, NHibernateUtil.Boolean)
-                 .SetParameter("Now", now, NHibernateUtil.DateTime);
+            int? status, DateTime now)
+        {
+            query.SetParameter("Now", now, NHibernateUtil.DateTime);
+            if (fromDate is not null) query.SetParameter("FromDate", fromDate.Value.Date, NHibernateUtil.Date);
+            if (toDate is not null) query.SetParameter("ToDate", toDate.Value.Date, NHibernateUtil.Date);
+            if (status is not null) query.SetParameter("Status", status.Value, NHibernateUtil.Int32);
+            return query;
+        }
 
         public async Task<PatientDetailDto?> GetDetailAsync(long registryId, DateTime now)
         {
             // 1) The registry with its bill
             const string detailSql = @"
                 SELECT  r.Id            AS RegistryId,
+                        r.SerialId      AS RegistrySerialId,
                         r.PatientId,
+                        p.SerialId      AS PatientSerialId,
                         p.FullName      AS PatientName,
                         p.Age,
                         p.Gender,
@@ -242,7 +287,7 @@ namespace HospitalManagement.Repositories
                         r.CabinFeePerDay,
                         r.DoctorFee,
                         r.OtherCharges,
-                        r.PaidAmount,
+                        ISNULL(tx.PaidAmount, 0) AS PaidAmount,
                         r.AdmitDate,
                         r.ReleaseDate,
                         r.Status,
@@ -253,10 +298,16 @@ namespace HospitalManagement.Repositories
                         ISNULL(t.TestTotal, 0) AS TestTotal,
                         ct.CabinTotal,
                         tb.TotalBill,
-                        CASE WHEN tb.TotalBill - r.PaidAmount > 0 THEN tb.TotalBill - r.PaidAmount ELSE 0 END AS DueAmount
+                        CASE WHEN tb.TotalBill - ISNULL(tx.PaidAmount, 0) > 0 THEN tb.TotalBill - ISNULL(tx.PaidAmount, 0) ELSE 0 END AS DueAmount
                 FROM    dbo.PatientRegistry r
                         INNER JOIN dbo.Patient p ON p.Id = r.PatientId
                         INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId
+                        LEFT JOIN (
+                            SELECT  RegistryId, SUM(Amount) AS PaidAmount
+                            FROM    dbo.Transactions
+                            WHERE   RegistryId = :RegistryId
+                            GROUP BY RegistryId
+                        ) tx ON tx.RegistryId = r.Id
                         LEFT JOIN (
                             SELECT  RegistryId, COUNT(*) AS TestCount, SUM(TestAmount) AS TestTotal
                             FROM    dbo.MedicalTests
@@ -271,7 +322,7 @@ namespace HospitalManagement.Repositories
 
             // 2) Its medical tests (shown columns only)
             const string testsSql = @"
-                SELECT  m.Id, c.TestName, m.TestDate, m.ResultRemarks, m.TestAmount
+                SELECT  m.Id, m.SerialId, c.TestName, m.TestDate, m.ResultRemarks, m.TestAmount
                 FROM    dbo.MedicalTests m
                         INNER JOIN dbo.TestCatalog c ON c.Id = m.TestId
                 WHERE   m.RegistryId = :RegistryId
@@ -295,7 +346,7 @@ namespace HospitalManagement.Repositories
             var detail = ToDetailDto(row);
             detail.Tests = tests.Select(x => new PatientDetailTestDto
                                 {
-                                    TestCode = $"T{x.Id:D4}",
+                                    TestCode = $"T{x.SerialId}",
                                     TestName = x.TestName,
                                     TestDate = DateDisplay.Format(x.TestDate),
                                     ResultRemarks = x.ResultRemarks,
@@ -311,8 +362,8 @@ namespace HospitalManagement.Repositories
         private static PatientReportRowDto ToRowDto(ReportRow r) => new()
         {
             RegistryId = r.RegistryId,
-            RegistryCode = $"H{r.RegistryId:D4}",
-            PatientCode = $"P{r.PatientId:D4}",
+            RegistryCode = $"H{r.RegistrySerialId}",
+            PatientCode = $"P{r.PatientSerialId}",
             PatientName = r.PatientName,
             Age = r.Age,
             Gender = GenderText(r.Gender),
@@ -333,11 +384,11 @@ namespace HospitalManagement.Repositories
         private static PatientDetailDto ToDetailDto(DetailRow r) => new()
         {
             RegistryId = r.RegistryId,
-            RegistryCode = $"H{r.RegistryId:D4}",
+            RegistryCode = $"H{r.RegistrySerialId}",
             Status = r.Status,
             StatusText = StatusText(r.Status),
 
-            PatientCode = $"P{r.PatientId:D4}",
+            PatientCode = $"P{r.PatientSerialId}",
             PatientName = r.PatientName,
             Age = r.Age,
             Gender = GenderText(r.Gender),
@@ -385,7 +436,9 @@ namespace HospitalManagement.Repositories
         private sealed class ReportRow
         {
             public long RegistryId { get; set; }
+            public long RegistrySerialId { get; set; }
             public long PatientId { get; set; }
+            public long PatientSerialId { get; set; }
             public string PatientName { get; set; } = string.Empty;
             public int Age { get; set; }
             public int Gender { get; set; }
@@ -401,6 +454,7 @@ namespace HospitalManagement.Repositories
             public decimal TotalBill { get; set; }
             public decimal PaidAmount { get; set; }
             public decimal DueAmount { get; set; }
+            public int TotalCount { get; set; }
         }
 
         private sealed class TotalsRow
@@ -419,7 +473,9 @@ namespace HospitalManagement.Repositories
         private sealed class DetailRow
         {
             public long RegistryId { get; set; }
+            public long RegistrySerialId { get; set; }
             public long PatientId { get; set; }
+            public long PatientSerialId { get; set; }
             public string PatientName { get; set; } = string.Empty;
             public int Age { get; set; }
             public int Gender { get; set; }
@@ -451,6 +507,7 @@ namespace HospitalManagement.Repositories
         private sealed class DetailTestRow
         {
             public long Id { get; set; }
+            public long SerialId { get; set; }
             public string TestName { get; set; } = string.Empty;
             public DateTime TestDate { get; set; }
             public string? ResultRemarks { get; set; }
