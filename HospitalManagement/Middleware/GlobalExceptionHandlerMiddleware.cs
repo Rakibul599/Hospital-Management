@@ -68,7 +68,7 @@ namespace HospitalManagement.Middleware
                 return;
             }
 
-            if (!WantsJson(context.Request))
+            if (WantsJson(context.Request) == false)
             {
                 context.Response.Redirect("/Home/Error");
                 return;

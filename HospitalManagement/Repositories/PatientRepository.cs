@@ -38,7 +38,8 @@ namespace HospitalManagement.Repositories
 
         /// <summary>
         /// Patient Registry dropdown: only the 3 columns it shows (code is built from Id).
-        /// Patients already released (or released as deceased) are left out.
+        /// One patient can have many registries (re-admission after release), so only
+        /// patients admitted right now or deceased are left out.
         /// </summary>
         public async Task<IEnumerable<PatientDropdownDto>> GetDropdownAsync()
         {
@@ -55,12 +56,12 @@ namespace HospitalManagement.Repositories
                 FROM   dbo.Patient p
                 LEFT JOIN dbo.PatientRegistry r
                         ON r.PatientId = p.Id
-                        AND r.Status IN (:Released,:Deceased)
+                        AND r.Status IN (:Admitted,:Deceased)
                 WHERE r.PatientId IS NULL
                 ORDER BY p.Id;";
 
             IQuery query = _session.CreateSQLQuery(sql)
-                .SetParameter("Released", (int)RegistryStatus.Released, NHibernateUtil.Int32)
+                .SetParameter("Admitted", (int)RegistryStatus.Admitted, NHibernateUtil.Int32)
                 .SetParameter("Deceased", (int)RegistryStatus.Deceased, NHibernateUtil.Int32)
                 .SetResultTransformer(Transformers.AliasToBean<PatientDropdownDto>());
 

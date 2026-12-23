@@ -56,7 +56,7 @@ namespace HospitalManagement.Services
             var dateText = dto.TestDate?.Trim();
             if (string.IsNullOrEmpty(dateText))
                 throw new AppValidationException(nameof(dto.TestDate), "Test date is required.");
-            if (!DateTime.TryParseExact(dateText, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var testDate))
+            if (DateTime.TryParseExact(dateText, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var testDate) == false)
                 throw new AppValidationException(nameof(dto.TestDate), "Test date is not a valid date.");
             if (testDate.Date > DateTime.Today)
                 throw new AppValidationException(nameof(dto.TestDate), "Test date cannot be in the future.");
@@ -66,16 +66,16 @@ namespace HospitalManagement.Services
                 throw new AppValidationException(nameof(dto.ResultRemarks), $"Result / remarks cannot exceed {ResultRemarksMaxLength} characters.");
 
             // DB checks
-            if (!await _registryRepository.ExistsAsync(registryId))
+            if (await _registryRepository.ExistsAsync(registryId) == false)
                 throw new AppValidationException(nameof(dto.RegistryId), "Selected patient registry does not exist.");
-            if (!await _registryRepository.HasStatusAsync(registryId, (int)RegistryStatus.Admitted))
+            if (await _registryRepository.HasStatusAsync(registryId, (int)RegistryStatus.Admitted) == false)
                 throw new AppValidationException(nameof(dto.RegistryId), "Tests can be added only for admitted patients.");
             if (await _registryRepository.IsBeforeAdmitDateAsync(registryId, testDate))
                 throw new AppValidationException(nameof(dto.TestDate), "Test date cannot be before the admit date.");
 
-            if (!await _testCatalogRepository.ExistsAsync(testId))
+            if (await _testCatalogRepository.ExistsAsync(testId) == false)
                 throw new AppValidationException(nameof(dto.TestId), "Selected test does not exist.");
-            if (!await _testCatalogRepository.HasStatusAsync(testId, (int)TestCatalogStatus.Active))
+            if (await _testCatalogRepository.HasStatusAsync(testId, (int)TestCatalogStatus.Active) == false)
                 throw new AppValidationException(nameof(dto.TestId), "Selected test is not available.");
 
             return new MedicalTest

@@ -12,6 +12,7 @@ namespace HospitalManagement.Models.DTOs
         public string? PatientName { get; set; } 
         public int PatientAge { get; set; }
         public string? AdmitDate { get; set; }       // e.g. 11 Dec 2026
+        public string? AdmitDateValue { get; set; }  // yyyy-MM-dd, min date of the release calendar
         public string? Diagnosis { get; set; } 
         public int DoctorId { get; set; }
         public string? DoctorDisplay { get; set; }   // e.g. Dr. M. Rahman (Cardiology)

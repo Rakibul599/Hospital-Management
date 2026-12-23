@@ -197,6 +197,9 @@ body {
   padding: .55rem .8rem;
 }
 
+/* BR-09: no due at the chosen release date */
+.hm-modal-due.hm-modal-no-due { color: #1e8449; }
+
 .hm-modal-body { padding: 1.2rem 1.3rem .4rem; }
 .hm-help { color: var(--hm-muted); font-size: .8rem; margin-top: .35rem; }
 

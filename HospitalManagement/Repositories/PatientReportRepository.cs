@@ -25,24 +25,49 @@ namespace HospitalManagement.Repositories
     /// </summary>
     public class PatientReportRepository : IPatientReportRepository
     {
+        /// <summary>
+        /// With a To date the report shows each registry as it was at the end of that day
+        /// (:Cutoff = the day after To date): release and status, days stayed (up to :Now,
+        /// which is To date when it is before today), tests and payments made by then.
+        /// BR-16: a registry is shown when its admit date OR its release date is in the range
+        /// (both ends included); From date does not cut payments.
+        /// </summary>
         private static string BuildReportCte(DateTime? fromDate, DateTime? toDate, int? status)
         {
-            var conditions = new List<string>();
-            if (fromDate is not null) conditions.Add("r.AdmitDate >= :FromDate");
-            if (toDate is not null) conditions.Add("r.AdmitDate < DATEADD(DAY, 1, :ToDate)");
-            if (status is not null) conditions.Add("r.Status = :Status");
+            var admitConditions = new List<string>();
+            var releaseConditions = new List<string>();
+            if (fromDate is not null)
+            {
+                admitConditions.Add("r.AdmitDate >= :FromDate");
+                releaseConditions.Add("r.ReleaseDate >= :FromDate");
+            }
+            if (toDate is not null)
+            {
+                admitConditions.Add("r.AdmitDate < DATEADD(DAY, 1, :ToDate)");
+                releaseConditions.Add("r.ReleaseDate < DATEADD(DAY, 1, :ToDate)");
+            }
 
             var baseWhere = string.Empty;
-            if (conditions.Count > 0)
-                baseWhere = "WHERE " + string.Join(" AND ", conditions);
+            if (admitConditions.Count > 0)
+                baseWhere = $"WHERE ({string.Join(" AND ", admitConditions)}) OR ({string.Join(" AND ", releaseConditions)})";
 
-            var txConditions = new List<string>();
-            if (fromDate is not null) txConditions.Add("PaymentDate >= :FromDate");
-            if (toDate is not null) txConditions.Add("PaymentDate < DATEADD(DAY, 1, :ToDate)");
-
+            // Release / status as of the cutoff: released after To date = still admitted then
+            var releaseExpr = "r.ReleaseDate";
+            var statusExpr = "r.Status";
             var txWhere = string.Empty;
-            if (txConditions.Count > 0)
-                txWhere = "WHERE " + string.Join(" AND ", txConditions);
+            var testWhere = string.Empty;
+            if (toDate is not null)
+            {
+                releaseExpr = "CASE WHEN r.ReleaseDate < :Cutoff THEN r.ReleaseDate END";
+                statusExpr = "CASE WHEN r.ReleaseDate >= :Cutoff THEN :AdmittedStatus ELSE r.Status END";
+                txWhere = "WHERE PaymentDate < :Cutoff";
+                testWhere = "WHERE TestDate < :Cutoff";
+            }
+
+            // Status filter is on the status as of the cutoff
+            var reportWhere = string.Empty;
+            if (status is not null)
+                reportWhere = "WHERE x.Status = :Status";
 
             return $@"
                 WITH Base AS (
@@ -58,18 +83,19 @@ namespace HospitalManagement.Repositories
                             d.Specialization AS DoctorSpecialization,
                             r.CabinNo,
                             r.AdmitDate,
-                            r.ReleaseDate,
-                            r.Status,
+                            rs.ReleaseDate,
+                            rs.Status,
                             r.CabinFeePerDay,
                             r.DoctorFee,
                             r.OtherCharges,
                             ISNULL(tx.PaidAmount, 0) AS PaidAmount,
                             ISNULL(t.TestCount, 0)   AS TestCount,
                             ISNULL(t.TestTotal, 0)   AS TestTotal,
-                            DATEDIFF(DAY, r.AdmitDate, ISNULL(r.ReleaseDate, :Now)) AS DayDiff
+                            DATEDIFF(DAY, r.AdmitDate, ISNULL(rs.ReleaseDate, :Now)) AS DayDiff
                     FROM    dbo.PatientRegistry r
                             INNER JOIN dbo.Patient p ON p.Id = r.PatientId
                             INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId
+                            CROSS APPLY (SELECT {releaseExpr} AS ReleaseDate, {statusExpr} AS Status) rs
                             LEFT JOIN (
                                 SELECT  RegistryId, SUM(Amount) AS PaidAmount
                                 FROM    dbo.Transactions
@@ -79,6 +105,7 @@ namespace HospitalManagement.Repositories
                             LEFT JOIN (
                                 SELECT  RegistryId, COUNT(*) AS TestCount, SUM(TestAmount) AS TestTotal
                                 FROM    dbo.MedicalTests
+                                {testWhere}
                                 GROUP BY RegistryId
                             ) t ON t.RegistryId = r.Id
                     {baseWhere}
@@ -93,6 +120,7 @@ namespace HospitalManagement.Repositories
                     SELECT  x.*,
                             CASE WHEN x.TotalBill - x.PaidAmount > 0 THEN x.TotalBill - x.PaidAmount ELSE 0 END AS DueAmount
                     FROM    Bill x
+                    {reportWhere}
                 )";
         }
 
@@ -125,8 +153,9 @@ namespace HospitalManagement.Repositories
         };
 
         /// <summary>
-        /// Summary + grand total cover the whole filtered report (search does not change them).
-        /// Query 1: summary / totals. Query 2: paged rows + matching count (COUNT(*) OVER()).
+        /// Summary cards cover all records (no filter); grand total covers the filtered report
+        /// (search does not change it). Query 1: grand total. Query 2: summary cards.
+        /// Query 3: paged rows + matching count (COUNT(*) OVER()).
         /// </summary>
         public async Task<PatientReportDto> GetReportAsync(
             DateTime? fromDate, DateTime? toDate, int? status, bool? hasDue,
@@ -159,9 +188,12 @@ namespace HospitalManagement.Repositories
             if (reportConditions.Count > 0)
                 paymentWhere = "WHERE " + string.Join(" AND ", reportConditions);
 
-            // 1) Summary cards + grand total (one row)
-            var totalsSql = $@"
-                {cte}
+            // 1) Grand total of the filtered report, 2) summary cards of all records (one row each)
+            Task<TotalsRow> TotalsAsync(string totalsCte, string totalsWhere,
+                DateTime? totalsFrom, DateTime? totalsTo, int? totalsStatus)
+            {
+                var totalsSql = $@"
+                {totalsCte}
                 SELECT  COUNT(*)                                                              AS Records,
                         COUNT(DISTINCT PatientId)                                             AS TotalPatients,
                         ISNULL(SUM(CASE WHEN Status = :AdmittedStatus THEN 1 ELSE 0 END), 0)  AS CurrentlyAdmitted,
@@ -172,14 +204,18 @@ namespace HospitalManagement.Repositories
                         ISNULL(SUM(PaidAmount), 0)                                            AS Paid,
                         ISNULL(SUM(DueAmount), 0)                                             AS Due
                 FROM    Report
-                {paymentWhere};";
+                {totalsWhere};";
 
-            IQuery totalsQuery = SetFilter(_session.CreateSQLQuery(totalsSql), fromDate, toDate, status, now)
-                .SetParameter("AdmittedStatus", admittedStatus, NHibernateUtil.Int32)
-                .SetParameter("DeceasedStatus", deceasedStatus, NHibernateUtil.Int32)
-                .SetResultTransformer(Transformers.AliasToBean<TotalsRow>());
+                IQuery totalsQuery = SetFilter(_session.CreateSQLQuery(totalsSql), totalsFrom, totalsTo, totalsStatus, now, admittedStatus)
+                    .SetParameter("AdmittedStatus", admittedStatus, NHibernateUtil.Int32)
+                    .SetParameter("DeceasedStatus", deceasedStatus, NHibernateUtil.Int32)
+                    .SetResultTransformer(Transformers.AliasToBean<TotalsRow>());
 
-            var t = await totalsQuery.UniqueResultAsync<TotalsRow>();
+                return totalsQuery.UniqueResultAsync<TotalsRow>();
+            }
+
+            var t = await TotalsAsync(cte, paymentWhere, fromDate, toDate, status);
+            var all = await TotalsAsync(BuildReportCte(null, null, null), string.Empty, null, null, null);
 
             // 2) The rows of the page + TotalCount in a single query
             if (string.IsNullOrEmpty(like) == false)
@@ -202,7 +238,7 @@ namespace HospitalManagement.Repositories
 
             Task<IList<ReportRow>> RunAsync(long skip, int take)
             {
-                IQuery rowsQuery = SetFilter(_session.CreateSQLQuery(rowsSql), fromDate, toDate, status, now)
+                IQuery rowsQuery = SetFilter(_session.CreateSQLQuery(rowsSql), fromDate, toDate, status, now, admittedStatus)
                     .SetParameter("Skip", skip, NHibernateUtil.Int64)
                     .SetParameter("Take", take, NHibernateUtil.Int32)
                     .SetResultTransformer(Transformers.AliasToBean<ReportRow>());
@@ -235,12 +271,12 @@ namespace HospitalManagement.Repositories
                 },
                 Summary = new PatientReportSummaryDto
                 {
-                    TotalPatients = t.TotalPatients,
-                    CurrentlyAdmitted = t.CurrentlyAdmitted,
-                    Deceased = t.Deceased,
-                    TotalBilled = t.TotalBill,
-                    TotalPaid = t.Paid,
-                    TotalDue = t.Due
+                    TotalPatients = all.TotalPatients,
+                    CurrentlyAdmitted = all.CurrentlyAdmitted,
+                    Deceased = all.Deceased,
+                    TotalBilled = all.TotalBill,
+                    TotalPaid = all.Paid,
+                    TotalDue = all.Due
                 },
                 GrandTotal = new PatientReportTotalDto
                 {
@@ -255,12 +291,22 @@ namespace HospitalManagement.Repositories
         }
 
         // Report filter parameters (only bind parameters present in the SQL)
+        // :Now = end of the bill (To date when it is before today); :Cutoff = the day after To date
         private static IQuery SetFilter(IQuery query, DateTime? fromDate, DateTime? toDate,
-            int? status, DateTime now)
+            int? status, DateTime now, int admittedStatus)
         {
-            query.SetParameter("Now", now, NHibernateUtil.DateTime);
+            var asOf = now;
+            if (toDate is not null && toDate.Value.Date < now.Date)
+                asOf = toDate.Value.Date;
+
+            query.SetParameter("Now", asOf, NHibernateUtil.DateTime);
             if (fromDate is not null) query.SetParameter("FromDate", fromDate.Value.Date, NHibernateUtil.Date);
-            if (toDate is not null) query.SetParameter("ToDate", toDate.Value.Date, NHibernateUtil.Date);
+            if (toDate is not null)
+            {
+                query.SetParameter("ToDate", toDate.Value.Date, NHibernateUtil.Date);
+                query.SetParameter("Cutoff", toDate.Value.Date.AddDays(1), NHibernateUtil.DateTime);
+                query.SetParameter("AdmittedStatus", admittedStatus, NHibernateUtil.Int32);
+            }
             if (status is not null) query.SetParameter("Status", status.Value, NHibernateUtil.Int32);
             return query;
         }

@@ -33,6 +33,13 @@
         };
     }
 
+    // BR-17: the filter used by every load (page, sort, search) is the one applied with View.
+    // The page opens with no filter (all records).
+    let appliedFilter = { fromDate: "", toDate: "", status: "", payment: "" };
+    function getAppliedFilter() {
+        return appliedFilter;
+    }
+
     // ---------- Render ----------
     function renderSummary(s) {
         $("#statTotalPatients").text(s.totalPatients ?? 0);
@@ -47,7 +54,7 @@
     // Summary cards and the grand total in <tfoot> are for the whole filtered report, not the search.
     const list = hm.dtServer("#reportTable", {
         url: GET_REPORT_URL,
-        params: readFilter,
+        params: getAppliedFilter,
         dtOptions: { layout: { topStart: null } },
         paged: function (report) { return report.rows; },
         onData: function (report) {
@@ -154,6 +161,7 @@
     // ---------- Events ----------
     $form.on("submit", function (evt) {
         evt.preventDefault();
+        appliedFilter = readFilter();
         const len = parseInt($("#pageSize").val(), 10);
         if (list.table.page.len() !== len) {
             list.table.page.len(len).draw();

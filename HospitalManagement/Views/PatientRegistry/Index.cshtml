@@ -130,7 +130,8 @@
                     <span>Age: <strong id="releasePatientAge"></strong></span>
                     <span>Admit Date: <strong id="releaseAdmitDate"></strong></span>
                 </div>
-                <div class="hm-modal-due">
+                <!-- BR-09: red note with the due, or green "No due" (set by patient-registry.js) -->
+                <div class="hm-modal-due" id="releaseDueNote">
                     <span aria-hidden="true">⚠</span> Due on release: <span id="releaseDueAmount">—</span>
                 </div>
             </div>
@@ -164,10 +165,11 @@
                         </div>
                     </div>
 
-                    <div>
+                    <!-- BR-10: shown only when there is a due -->
+                    <div id="paymentSection">
                         <label for="paymentAmount" class="hm-label">Payment Amount <span class="req">*</span></label>
                         <input type="text" inputmode="decimal" id="paymentAmount" name="paymentAmount"
-                               class="form-control" placeholder="Enter exact due amount" />
+                               class="form-control" placeholder="Full due to release, or less as partial payment" />
                         <div class="invalid-feedback" data-error-for="paymentAmount"></div>
                         <div class="hm-help" id="paymentHelp"></div>
                     </div>

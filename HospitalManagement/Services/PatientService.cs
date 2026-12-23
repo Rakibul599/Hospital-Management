@@ -73,14 +73,14 @@ namespace HospitalManagement.Services
                 throw new AppValidationException(nameof(dto.FullName), "Full name is required.");
             if (fullName.Length > FullNameMaxLength)
                 throw new AppValidationException(nameof(dto.FullName), $"Full name cannot exceed {FullNameMaxLength} characters.");
-            if (!NameRegex.IsMatch(fullName))
+            if (NameRegex.IsMatch(fullName) == false)
                 throw new AppValidationException(nameof(dto.FullName), "Full name can contain only English letters, spaces, dots, hyphens and apostrophes.");
 
             // Age
             var ageText = dto.Age?.Trim();
             if (string.IsNullOrEmpty(ageText))
                 throw new AppValidationException(nameof(dto.Age), "Age is required.");
-            if (!int.TryParse(ageText, out var age))
+            if (int.TryParse(ageText, out var age) == false)
                 throw new AppValidationException(nameof(dto.Age), "Age must be a whole number.");
             if (age < MinAge || age > MaxAge)
                 throw new AppValidationException(nameof(dto.Age), $"Age must be between {MinAge} and {MaxAge}.");
@@ -88,11 +88,11 @@ namespace HospitalManagement.Services
             // Gender
             if (dto.Gender is null)
                 throw new AppValidationException(nameof(dto.Gender), "Gender is required.");
-            if (!Enum.IsDefined(typeof(Gender), dto.Gender.Value))
+            if (Enum.IsDefined(typeof(Gender), dto.Gender.Value) == false)
                 throw new AppValidationException(nameof(dto.Gender), "Invalid gender selected.");
 
             // Blood Group (optional)
-            if (dto.BloodGroup is not null && !Enum.IsDefined(typeof(BloodGroup), dto.BloodGroup.Value))
+            if (dto.BloodGroup is not null && Enum.IsDefined(typeof(BloodGroup), dto.BloodGroup.Value) == false)
                 throw new AppValidationException(nameof(dto.BloodGroup), "Invalid blood group selected.");
 
             // Phone & Emergency Contact (optional)
@@ -105,7 +105,7 @@ namespace HospitalManagement.Services
             {
                 if (address.Length > AddressMaxLength)
                     throw new AppValidationException(nameof(dto.Address), $"Address cannot exceed {AddressMaxLength} characters.");
-                if (!AsciiRegex.IsMatch(address))
+                if (AsciiRegex.IsMatch(address) == false)
                     throw new AppValidationException(nameof(dto.Address), "Address can contain only English letters, digits and common symbols.");
             }
         }
@@ -115,7 +115,7 @@ namespace HospitalManagement.Services
             var phone = value?.Trim();
             if (string.IsNullOrEmpty(phone)) return;
 
-            if (!PhoneRegex.IsMatch(phone))
+            if (PhoneRegex.IsMatch(phone) == false)
                 throw new AppValidationException(field, $"{label} must be 11 digits or 14 characters with +88 (e.g. 01711000001 or +8801711000001).");
         }
 

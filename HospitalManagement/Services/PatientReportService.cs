@@ -61,7 +61,7 @@ namespace HospitalManagement.Services
             var statusText = filter.Status?.Trim();
             if (string.IsNullOrEmpty(statusText) == false)
             {
-                if (!int.TryParse(statusText, out var s) || !Enum.IsDefined(typeof(RegistryStatus), s))
+                if (int.TryParse(statusText, out var s) == false || Enum.IsDefined(typeof(RegistryStatus), s) == false)
                     throw new AppValidationException(nameof(filter.Status), "Invalid status selected.");
                 status = s;
             }
@@ -70,7 +70,7 @@ namespace HospitalManagement.Services
             var paymentText = filter.Payment?.Trim();
             if (string.IsNullOrEmpty(paymentText) == false)
             {
-                if (!int.TryParse(paymentText, out var p) || !Enum.IsDefined(typeof(PaymentFilter), p))
+                if (int.TryParse(paymentText, out var p) == false || Enum.IsDefined(typeof(PaymentFilter), p) == false)
                     throw new AppValidationException(nameof(filter.Payment), "Invalid payment option selected.");
                 payment = (PaymentFilter)p;
             }
@@ -83,7 +83,7 @@ namespace HospitalManagement.Services
             var text = value?.Trim();
             if (string.IsNullOrEmpty(text)) return null;
 
-            if (!DateTime.TryParseExact(text, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            if (DateTime.TryParseExact(text, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) == false)
                 throw new AppValidationException(field, $"{label} is not a valid date.");
 
             return date.Date;

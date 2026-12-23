@@ -75,40 +75,53 @@ namespace HospitalManagement.Services
             return BuildBill(registry, release);
         }
 
+        /// <summary>
+        /// Release card payment (BR-13). With a due the payment is more than 0 and at most the due:
+        /// - exactly the due: the patient is released (due becomes 0)
+        /// - less than the due: partial payment, recorded now; the patient stays Admitted
+        /// With no due there is no payment and the patient is released.
+        /// Deceased (BR-11): the full due is required. Returns true when released.
+        /// </summary>
         public async Task<bool> ReleaseAsync(long id, PatientRegistryReleaseDto dto)
         {
             var registry = await GetAdmittedBillInfoAsync(id);
 
             var releaseDate = ParseReleaseDate(dto.ReleaseDate, registry.AdmitDate);
-            var payment = ParseAmount(dto.PaymentAmount, nameof(dto.PaymentAmount), "Payment amount", required: true);
-
-            // Allow partial payment (0..DueAmount), or 0 when DueAmount is 0
             var bill = BuildBill(registry, releaseDate);
-            if (payment > bill.DueAmount)
-                throw new AppValidationException(nameof(dto.PaymentAmount), $"Payment amount cannot exceed due ৳ {bill.DueAmount:N2}.");
-            if (bill.DueAmount > 0 && payment <= 0)
-                throw new AppValidationException(nameof(dto.PaymentAmount), "Payment amount must be greater than 0.");
+
+            var payment = 0m;
+            if (bill.DueAmount > 0)
+            {
+                payment = ParseAmount(dto.PaymentAmount, nameof(dto.PaymentAmount), "Payment amount", required: true);
+                if (payment <= 0)
+                    throw new AppValidationException(nameof(dto.PaymentAmount), "Payment amount must be greater than 0.");
+                if (payment > bill.DueAmount)
+                    throw new AppValidationException(nameof(dto.PaymentAmount), $"Payment amount cannot exceed due ৳ {bill.DueAmount:N2}.");
+            }
 
             var isFullPayment = payment == bill.DueAmount;
 
-            // Death information (only when the patient is deceased and releasing)
+            // BR-11: death information only from the release card, and only with the full due
             DateTime? dateOfDeath = null;
             string? reasonOfDeath = null;
             if (dto.IsDeceased)
             {
-                if (!isFullPayment)
+                if (isFullPayment == false)
                     throw new AppValidationException(nameof(dto.PaymentAmount), $"Full payment (৳ {bill.DueAmount:N2}) is required when releasing as deceased.");
 
                 dateOfDeath = ParseDateOfDeath(dto.DateOfDeath, registry.AdmitDate, releaseDate);
                 reasonOfDeath = ValidateReasonOfDeath(dto.ReasonOfDeath);
             }
 
+            // Release payment is dated on the release date; a partial payment on the day it is paid
+            var paymentDate = isFullPayment ? releaseDate : DateTime.Now;
+
             var newStatus = dto.IsDeceased ? RegistryStatus.Deceased : RegistryStatus.Released;
             var ok = await _registryRepository.ReleaseAsync(
-                id, releaseDate, (int)newStatus, payment,
+                id, releaseDate, (int)newStatus, payment, paymentDate,
                 dateOfDeath, reasonOfDeath, (int)RegistryStatus.Admitted, isFullPayment);
 
-            if (!ok)
+            if (ok == false)
                 throw new AppValidationException("request", "This patient has already been released.");
 
             return isFullPayment;
@@ -118,10 +131,10 @@ namespace HospitalManagement.Services
         // (admit date, fees, paid, tests total).
         private async Task<RegistryBillInfo> GetAdmittedBillInfoAsync(long id)
         {
-            if (!await _registryRepository.ExistsAsync(id))
+            if (await _registryRepository.ExistsAsync(id) == false)
                 throw new NotFoundException($"Patient registry with id {id} was not found.");
 
-            if (!await _registryRepository.HasStatusAsync(id, (int)RegistryStatus.Admitted))
+            if (await _registryRepository.HasStatusAsync(id, (int)RegistryStatus.Admitted) == false)
                 throw new AppValidationException("request", "This patient has already been released.");
 
             return await _registryRepository.GetBillInfoAsync(id)
@@ -129,7 +142,7 @@ namespace HospitalManagement.Services
         }
 
         /// <summary>
-        /// Release date: required, yyyy-MM-ddTHH:mm, not before admit date, not in the future.
+        /// Release date: required, yyyy-MM-ddTHH:mm, the admit day or any later date (BR-07, future allowed).
         /// </summary>
         private static DateTime ParseReleaseDate(string? value, DateTime admitDate)
         {
@@ -138,21 +151,19 @@ namespace HospitalManagement.Services
 
             if (string.IsNullOrEmpty(text))
                 throw new AppValidationException(field, "Release date is required.");
-            if (!DateTime.TryParseExact(text, ReleaseDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            if (DateTime.TryParseExact(text, ReleaseDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) == false)
                 throw new AppValidationException(field, "Release date is not a valid date and time.");
 
             date = date.AddSeconds(-date.Second);   // minute precision
 
             if (date < admitDate)
                 throw new AppValidationException(field, $"Release date cannot be before the admit date ({FormatDate(admitDate)}).");
-            if (date > DateTime.Now.AddMinutes(1))
-                throw new AppValidationException(field, "Release date cannot be in the future.");
 
             return date;
         }
 
         /// <summary>
-        /// Date of death: required, yyyy-MM-dd, between admit date and release date, not in the future.
+        /// Date of death: required, yyyy-MM-dd, between admit date and release date (BR-12).
         /// </summary>
         private static DateTime ParseDateOfDeath(string? value, DateTime admitDate, DateTime releaseDate)
         {
@@ -161,13 +172,11 @@ namespace HospitalManagement.Services
 
             if (string.IsNullOrEmpty(text))
                 throw new AppValidationException(field, "Date of death is required.");
-            if (!DateTime.TryParseExact(text, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            if (DateTime.TryParseExact(text, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) == false)
                 throw new AppValidationException(field, "Date of death is not a valid date.");
 
             if (date.Date < admitDate.Date)
                 throw new AppValidationException(field, $"Date of death cannot be before the admit date ({FormatDate(admitDate.Date)}).");
-            if (date.Date > DateTime.Today)
-                throw new AppValidationException(field, "Date of death cannot be in the future.");
             if (date.Date > releaseDate.Date)
                 throw new AppValidationException(field, "Date of death cannot be after the release date.");
 
@@ -186,7 +195,7 @@ namespace HospitalManagement.Services
                 throw new AppValidationException(field, "Reason of death is required.");
             if (reason.Length > ReasonOfDeathMaxLength)
                 throw new AppValidationException(field, $"Reason of death cannot exceed {ReasonOfDeathMaxLength} characters.");
-            if (!AsciiRegex.IsMatch(reason))
+            if (AsciiRegex.IsMatch(reason) == false)
                 throw new AppValidationException(field, "Reason of death can contain only English letters, digits and common symbols.");
 
             return reason;
@@ -220,7 +229,7 @@ namespace HospitalManagement.Services
             var admitText = dto.AdmitDate?.Trim();
             if (string.IsNullOrEmpty(admitText))
                 throw new AppValidationException(nameof(dto.AdmitDate), "Admit date is required.");
-            if (!DateTime.TryParseExact(admitText, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var admitDate))
+            if (DateTime.TryParseExact(admitText, DateInputFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var admitDate) == false)
                 throw new AppValidationException(nameof(dto.AdmitDate), "Admit date is not a valid date.");
             if (admitDate.Date < DateTime.Today || admitDate.Date > DateTime.Today.AddDays(7))
                 throw new AppValidationException(nameof(dto.AdmitDate), "Admit date must be within 1 week from today.");
@@ -231,7 +240,7 @@ namespace HospitalManagement.Services
                 throw new AppValidationException(nameof(dto.Diagnosis), "Diagnosis / reason is required.");
             if (diagnosis.Length > DiagnosisMaxLength)
                 throw new AppValidationException(nameof(dto.Diagnosis), $"Diagnosis cannot exceed {DiagnosisMaxLength} characters.");
-            if (!AsciiRegex.IsMatch(diagnosis))
+            if (AsciiRegex.IsMatch(diagnosis) == false)
                 throw new AppValidationException(nameof(dto.Diagnosis), "Diagnosis can contain only English letters, digits and common symbols.");
 
             // Cabin format
@@ -240,7 +249,7 @@ namespace HospitalManagement.Services
                 throw new AppValidationException(nameof(dto.CabinNo), "Cabin no is required.");
             if (cabinNo.Length > CabinNoMaxLength)
                 throw new AppValidationException(nameof(dto.CabinNo), $"Cabin no cannot exceed {CabinNoMaxLength} characters.");
-            if (!CabinRegex.IsMatch(cabinNo))
+            if (CabinRegex.IsMatch(cabinNo) == false)
                 throw new AppValidationException(nameof(dto.CabinNo), "Cabin no can contain only letters, digits, hyphen, slash and spaces.");
 
             // Amounts
@@ -249,18 +258,25 @@ namespace HospitalManagement.Services
             var otherCharges = ParseAmount(dto.OtherCharges, nameof(dto.OtherCharges), "Other charges", required: false);
             var paidAmount = ParseAmount(dto.PaidAmount, nameof(dto.PaidAmount), "Paid amount", required: true);
 
+            //  doctor fee must be more than 0
+            if (doctorFee <= 0)
+                throw new AppValidationException(nameof(dto.DoctorFee), "Doctor fee must be greater than 0.");
+            //  at least the doctor fee is paid at registry
+            if (paidAmount < doctorFee)
+                throw new AppValidationException(nameof(dto.PaidAmount), $"Paid amount must be at least the doctor fee (৳ {doctorFee:N2}).");
+
             // DB checks
-            if (!await _patientRepository.ExistsAsync(patientId))
+            if (await _patientRepository.ExistsAsync(patientId) == false)
                 throw new AppValidationException(nameof(dto.PatientId), "Selected patient does not exist.");
             if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Admitted))
                 throw new AppValidationException(nameof(dto.PatientId), "This patient is already admitted.");
-            if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Released)
-             || await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Deceased))
-                throw new AppValidationException(nameof(dto.PatientId), "This patient has already been released.");
+            // One patient can have many registries: a released patient can be admitted again
+            if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Deceased))
+                throw new AppValidationException(nameof(dto.PatientId), "This patient is deceased.");
 
-            if (!await _doctorRepository.ExistsAsync(doctorId))
+            if (await _doctorRepository.ExistsAsync(doctorId) == false)
                 throw new AppValidationException(nameof(dto.DoctorId), "Selected doctor does not exist.");
-            if (!await _doctorRepository.HasStatusAsync(doctorId, (int)DoctorStatus.Active))
+            if (await _doctorRepository.HasStatusAsync(doctorId, (int)DoctorStatus.Active) == false)
                 throw new AppValidationException(nameof(dto.DoctorId), "Selected doctor is not active.");
 
             if (await _registryRepository.CabinHasStatusAsync(cabinNo, (int)RegistryStatus.Admitted))
@@ -294,9 +310,9 @@ namespace HospitalManagement.Services
                 return 0m;
             }
 
-            if (!decimal.TryParse(text,
+            if (decimal.TryParse(text,
                     NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowThousands,
-                    CultureInfo.InvariantCulture, out var amount))
+                    CultureInfo.InvariantCulture, out var amount) == false)
                 throw new AppValidationException(field, $"{label} must be a valid amount.");
 
             if (amount < 0)
@@ -336,6 +352,7 @@ namespace HospitalManagement.Services
                 PatientName = r.PatientName ?? string.Empty,
                 PatientAge = r.PatientAge,
                 AdmitDate = FormatDate(r.AdmitDate),
+                AdmitDateValue = r.AdmitDate.ToString(DateInputFormat, CultureInfo.InvariantCulture),
                 Diagnosis = r.Diagnosis,
                 DoctorId = r.DoctorId,
                 DoctorDisplay = r.DoctorDisplay ?? r.DoctorName ?? string.Empty,

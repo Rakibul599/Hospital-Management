@@ -23,7 +23,7 @@ namespace HospitalManagement.Repositories
         Task InsertAsync(PatientRegistry registry);
         Task<bool> PatientHasStatusAsync(long patientId, int status);
         Task<bool> CabinHasStatusAsync(string cabinNo, int status);
-        Task<bool> ReleaseAsync(long id, DateTime releaseDate, int newStatus, decimal payment,
+        Task<bool> ReleaseAsync(long id, DateTime releaseDate, int newStatus, decimal payment, DateTime paymentDate,
             DateTime? dateOfDeath, string? reasonOfDeath, int expectedStatus, bool releaseRegistry);
     }
 
@@ -292,10 +292,11 @@ namespace HospitalManagement.Repositories
         }
 
         /// <summary>
-        /// Records the payment in dbo.Transactions, and if releaseRegistry is true
-        /// sets ReleaseDate and Status on dbo.PatientRegistry.
+        /// Records the payment (if any) in dbo.Transactions, and if releaseRegistry is true
+        /// sets ReleaseDate and Status on dbo.PatientRegistry, in one transaction.
+        /// releaseRegistry false = partial payment: the registry stays Admitted.
         /// </summary>
-        public async Task<bool> ReleaseAsync(long id, DateTime releaseDate, int newStatus, decimal payment,
+        public async Task<bool> ReleaseAsync(long id, DateTime releaseDate, int newStatus, decimal payment, DateTime paymentDate,
             DateTime? dateOfDeath, string? reasonOfDeath, int expectedStatus, bool releaseRegistry)
         {
             const string insertTxSql = @"
@@ -336,7 +337,7 @@ namespace HospitalManagement.Repositories
                 await _session.CreateSQLQuery(insertTxSql)
                     .SetParameter("RegistryId", id, NHibernateUtil.Int64)
                     .SetParameter("Amount", payment, NHibernateUtil.Decimal)
-                    .SetParameter("PaymentDate", releaseDate, NHibernateUtil.DateTime)
+                    .SetParameter("PaymentDate", paymentDate, NHibernateUtil.DateTime)
                     .ExecuteUpdateAsync();
             }
 

@@ -205,6 +205,7 @@
 
     let releaseId = null;
     let billRequestNo = 0;   // ignore out-of-date bill responses
+    let releaseDue = null;   // due at the chosen release date; null = not known (bad date or loading)
 
     // Current local time as yyyy-MM-ddTHH:mm (datetime-local format)
     function nowForInput() {
@@ -234,15 +235,64 @@
         if (unmatched.length) $releaseAlert.removeClass("d-none").text(unmatched.join(" "));
     }
 
-    function setDue(text, help) {
-        $("#releaseDueAmount").text(text);
-        $("#paymentHelp").text(help || "");
+    // BR-09: red note with the due, or green "No due"
+    function setDue(due) {
+        const $note = $("#releaseDueNote");
+        $note.removeClass("hm-modal-no-due");
+
+        if (due === null) {
+            $note.html('<span aria-hidden="true">⚠</span> Due on release: <span id="releaseDueAmount">—</span>');
+        } else if (due > 0) {
+            const text = hm.formatMoney(due);
+            $note.html(`<span aria-hidden="true">⚠</span> Due on release: <span id="releaseDueAmount">${e(text)}</span>`);
+            $("#paymentHelp").text(`Pay ${text} to release, or less as a partial payment (patient stays admitted)`);
+        } else {
+            $note.addClass("hm-modal-no-due").html('<span aria-hidden="true">✓</span> No due');
+        }
+
+        // BR-10: no payment box when there is no due
+        const showPayment = due === null || due > 0;
+        $("#paymentSection").toggleClass("d-none", !showPayment);
+        if (!showPayment) $paymentAmount.val("").removeClass("is-invalid");
+    }
+
+    // Money text → cents (null when not a number), so 1800 and 1,800.00 compare equal
+    function toCents(text) {
+        const v = $.trim(text || "").replace(/,/g, "");
+        if (v === "" || isNaN(v)) return null;
+        return Math.round(parseFloat(v) * 100);
+    }
+
+    // Button enabled only for a valid release date (BR-07) and, with a due, a payment
+    // more than 0 and at most the due. Full due = "Release"; less = "Record Payment"
+    // (partial, patient stays admitted). Deceased needs the full due (BR-11).
+    function updateReleaseButton() {
+        let ok = releaseDue !== null;
+        let partial = false;
+
+        if (ok && releaseDue > 0) {
+            const paid = toCents($paymentAmount.val());
+            const due = Math.round(releaseDue * 100);
+            ok = paid !== null && paid > 0 && paid <= due;
+            partial = ok && paid < due;
+            if (partial && $("#isDeceased").is(":checked")) ok = false;
+        }
+
+        $btnRelease.prop("disabled", !ok).text(partial ? "Record Payment" : "Release");
+    }
+
+    // Date of death: between the admit date and the release date (BR-12)
+    function setDeathDateLimits() {
+        $("#dateOfDeath").attr("max", ($releaseDate.val() || "").substring(0, 10));
     }
 
     // Ask the server for the due amount at the chosen release date
     function loadReleaseBill() {
         const requestNo = ++billRequestNo;
-        setDue("…");
+        releaseDue = null;
+        setDue(null);
+        updateReleaseButton();
+        setDeathDateLimits();
         $releaseDate.removeClass("is-invalid");
         $releaseForm.find('[data-error-for="releaseDate"]').text("");
 
@@ -254,12 +304,15 @@
         })
             .done(function (res) {
                 if (requestNo !== billRequestNo) return;
-                const due = hm.formatMoney(res.data.dueAmount);
-                setDue(due, `Due: ${due} (partial payment allowed)`);
+                releaseDue = res.data.dueAmount;
+                setDue(releaseDue);
+                updateReleaseButton();
             })
             .fail(function (xhr) {
                 if (requestNo !== billRequestNo) return;
-                setDue("—");
+                releaseDue = null;   // bad date: red error, Release stays disabled
+                setDue(null);
+                updateReleaseButton();
                 const res = xhr.responseJSON;
                 if (xhr.status === 400 && res && res.errors) {
                     showReleaseErrors(res.errors);
@@ -280,7 +333,14 @@
         $("#releasePatientName").text(r.patientName);
         $("#releasePatientAge").text(`${r.patientAge} years`);
         $("#releaseAdmitDate").text(r.admitDate);
-        $releaseDate.val(nowForInput());
+
+        // BR-07: no date before the admit date in the calendar (future dates allowed)
+        $releaseDate.attr("min", `${r.admitDateValue}T00:00`);
+        $("#dateOfDeath").attr("min", r.admitDateValue);
+
+        // Default: now, or the admit day when the admission is still in the future
+        const now = nowForInput();
+        $releaseDate.val(now < `${r.admitDateValue}T00:00` ? `${r.admitDateValue}T00:00` : now);
         toggleDeathSection(false);
         $btnRelease.prop("disabled", true);
 
@@ -309,6 +369,7 @@
 
     $("#isDeceased").on("change", function () {
         toggleDeathSection(this.checked);
+        updateReleaseButton();
     });
 
     $("#dateOfDeath, #reasonOfDeath").on("input change", function () {
@@ -317,7 +378,7 @@
     });
 
     $paymentAmount.on("input", function () {
-        $btnRelease.prop("disabled", $.trim($(this).val()) === "");
+        updateReleaseButton();
         $(this).removeClass("is-invalid");
         $releaseForm.find('[data-error-for="paymentAmount"]').text("");
     });
@@ -331,7 +392,7 @@
         if (releaseId === null) return;
 
         clearReleaseErrors();
-        $btnRelease.prop("disabled", true).text("Releasing...");
+        $btnRelease.prop("disabled", true).text("Saving...");
 
         $.ajax({
             url: `${RELEASE_URL}/${releaseId}`,
@@ -360,8 +421,7 @@
                 }
             })
             .always(function () {
-                $btnRelease.text("Release")
-                    .prop("disabled", $.trim($paymentAmount.val()) === "");
+                updateReleaseButton();
             });
     });
 
