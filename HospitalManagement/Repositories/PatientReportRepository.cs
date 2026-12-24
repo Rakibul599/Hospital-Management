@@ -135,27 +135,13 @@ namespace HospitalManagement.Repositories
         private static readonly Dictionary<string, string> SortColumns = new()
         {
             ["patientCode"] = "PatientSerialId",
-            ["patientName"] = "PatientName",
-            ["age"] = "Age",
-            ["gender"] = "Gender",
-            ["registryCode"] = "RegistrySerialId",
-            ["diagnosis"] = "Diagnosis",
-            ["doctorDisplay"] = "DoctorName",
-            ["cabinNo"] = "CabinNo",
-            ["admitDate"] = "AdmitDate",
-            ["releaseDate"] = "ReleaseDate",
-            ["statusText"] = "Status",
-            ["testCount"] = "TestCount",
-            ["testTotal"] = "TestTotal",
-            ["totalBill"] = "TotalBill",
-            ["paidAmount"] = "PaidAmount",
-            ["dueAmount"] = "DueAmount"
+            ["age"] = "Age"
         };
 
         /// <summary>
-        /// Summary cards cover all records (no filter); grand total covers the filtered report
-        /// (search does not change it). Query 1: grand total. Query 2: summary cards.
-        /// Query 3: paged rows + matching count (COUNT(*) OVER()).
+        /// Summary cards cover all records (no filter); grand total covers the shown rows
+        /// (filter + search). Query 1: grand total. Query 2: summary cards.
+        /// Query 3: paged rows (COUNT(*) OVER() only for "go to last page").
         /// </summary>
         public async Task<PatientReportDto> GetReportAsync(
             DateTime? fromDate, DateTime? toDate, int? status, bool? hasDue,
@@ -188,22 +174,31 @@ namespace HospitalManagement.Repositories
             if (reportConditions.Count > 0)
                 paymentWhere = "WHERE " + string.Join(" AND ", reportConditions);
 
-            // 1) Grand total of the filtered report, 2) summary cards of all records (one row each)
-            Task<TotalsRow> TotalsAsync(string totalsCte, string totalsWhere,
+            // Search over the shown columns (null = no search)
+            string? searchCondition = null;
+            if (string.IsNullOrEmpty(like) == false)
+                searchCondition = "('P' + CAST(PatientSerialId AS VARCHAR(20)) LIKE :Search OR PatientName LIKE :Search OR 'H' + CAST(RegistrySerialId AS VARCHAR(20)) LIKE :Search OR Diagnosis LIKE :Search OR DoctorName LIKE :Search OR DoctorSpecialization LIKE :Search OR CabinNo LIKE :Search)";
+
+            // 1) Grand total of the shown rows (filter + search), 2) summary cards of all records (one row each).
+            // Each row is marked M = 1 when it matches the search; the totals add only those rows,
+            // AllRecords counts every row of the filter (for "filtered from N records").
+            Task<TotalsRow> TotalsAsync(string totalsCte, string totalsWhere, string? matchCondition,
                 DateTime? totalsFrom, DateTime? totalsTo, int? totalsStatus)
             {
                 var totalsSql = $@"
                 {totalsCte}
-                SELECT  COUNT(*)                                                              AS Records,
-                        COUNT(DISTINCT PatientId)                                             AS TotalPatients,
-                        ISNULL(SUM(CASE WHEN Status = :AdmittedStatus THEN 1 ELSE 0 END), 0)  AS CurrentlyAdmitted,
-                        ISNULL(SUM(CASE WHEN Status = :DeceasedStatus THEN 1 ELSE 0 END), 0)  AS Deceased,
-                        ISNULL(SUM(TestCount), 0)                                             AS Tests,
-                        ISNULL(SUM(TestTotal), 0)                                             AS TestTotal,
-                        ISNULL(SUM(TotalBill), 0)                                             AS TotalBill,
-                        ISNULL(SUM(PaidAmount), 0)                                            AS Paid,
-                        ISNULL(SUM(DueAmount), 0)                                             AS Due
+                SELECT  COUNT(*)                                                                        AS AllRecords,
+                        ISNULL(SUM(m.M), 0)                                                             AS Records,
+                        COUNT(DISTINCT CASE WHEN m.M = 1 THEN PatientId END)                            AS TotalPatients,
+                        ISNULL(SUM(CASE WHEN m.M = 1 AND Status = :AdmittedStatus THEN 1 ELSE 0 END), 0) AS CurrentlyAdmitted,
+                        ISNULL(SUM(CASE WHEN m.M = 1 AND Status = :DeceasedStatus THEN 1 ELSE 0 END), 0) AS Deceased,
+                        ISNULL(SUM(m.M * TestCount), 0)                                                 AS Tests,
+                        ISNULL(SUM(m.M * TestTotal), 0)                                                 AS TestTotal,
+                        ISNULL(SUM(m.M * TotalBill), 0)                                                 AS TotalBill,
+                        ISNULL(SUM(m.M * PaidAmount), 0)                                                AS Paid,
+                        ISNULL(SUM(m.M * DueAmount), 0)                                                 AS Due
                 FROM    Report
+                        CROSS APPLY (SELECT CASE WHEN {matchCondition ?? "1 = 1"} THEN 1 ELSE 0 END AS M) m
                 {totalsWhere};";
 
                 IQuery totalsQuery = SetFilter(_session.CreateSQLQuery(totalsSql), totalsFrom, totalsTo, totalsStatus, now, admittedStatus)
@@ -211,15 +206,18 @@ namespace HospitalManagement.Repositories
                     .SetParameter("DeceasedStatus", deceasedStatus, NHibernateUtil.Int32)
                     .SetResultTransformer(Transformers.AliasToBean<TotalsRow>());
 
+                if (matchCondition is not null)
+                    totalsQuery.SetParameter("Search", like, NHibernateUtil.String);
+
                 return totalsQuery.UniqueResultAsync<TotalsRow>();
             }
+            
+            var t = await TotalsAsync(cte, paymentWhere, searchCondition, fromDate, toDate, status);
+            var all = await TotalsAsync(BuildReportCte(null, null, null), string.Empty, null, null, null, null);
 
-            var t = await TotalsAsync(cte, paymentWhere, fromDate, toDate, status);
-            var all = await TotalsAsync(BuildReportCte(null, null, null), string.Empty, null, null, null);
-
-            // 2) The rows of the page + TotalCount in a single query
-            if (string.IsNullOrEmpty(like) == false)
-                reportConditions.Add("('P' + CAST(PatientSerialId AS VARCHAR(20)) LIKE :Search OR PatientName LIKE :Search OR 'H' + CAST(RegistrySerialId AS VARCHAR(20)) LIKE :Search OR Diagnosis LIKE :Search OR DoctorName LIKE :Search OR DoctorSpecialization LIKE :Search OR CabinNo LIKE :Search)");
+            // 3) The rows of the page + TotalCount in a single query
+            if (searchCondition is not null)
+                reportConditions.Add(searchCondition);
 
             var rowsWhere = string.Empty;
             if (reportConditions.Count > 0)
@@ -251,14 +249,6 @@ namespace HospitalManagement.Repositories
 
             (var rows, pageNo) = await SqlPaging.ListPageAsync(pageNo, pageSize, RunAsync, r => r.TotalCount);
 
-            var matching = t.Records;
-            if (string.IsNullOrEmpty(like) == false)
-            {
-                matching = 0;
-                if (rows.Count > 0)
-                    matching = rows[0].TotalCount;
-            }
-
             return new PatientReportDto
             {
                 Rows = new PagedResult<PatientReportRowDto>
@@ -266,8 +256,8 @@ namespace HospitalManagement.Repositories
                     Items = rows.Select(ToRowDto).ToList(),
                     Page = pageNo,
                     PageSize = pageSize,
-                    TotalCount = matching,
-                    AllCount = t.Records
+                    TotalCount = t.Records,     // after search
+                    AllCount = t.AllRecords     // before search
                 },
                 Summary = new PatientReportSummaryDto
                 {
@@ -505,6 +495,7 @@ namespace HospitalManagement.Repositories
 
         private sealed class TotalsRow
         {
+            public int AllRecords { get; set; }
             public int Records { get; set; }
             public int TotalPatients { get; set; }
             public int CurrentlyAdmitted { get; set; }

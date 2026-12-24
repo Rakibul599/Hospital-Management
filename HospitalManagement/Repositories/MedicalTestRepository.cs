@@ -24,12 +24,7 @@ namespace HospitalManagement.Repositories
         private static readonly Dictionary<string, string> SortColumns = new()
         {
             ["testCode"] = "m.SerialId",
-            ["registryCode"] = "r.SerialId",
-            ["patientName"] = "p.FullName",
-            ["testName"] = "c.TestName",
-            ["testDate"] = "m.TestDate",
-            ["testAmount"] = "m.TestAmount",
-            ["resultRemarks"] = "m.ResultRemarks"
+            ["registryCode"] = "r.SerialId"
         };
 
         private readonly ISession _session;

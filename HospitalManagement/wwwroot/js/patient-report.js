@@ -51,7 +51,7 @@
     }
 
     // ---------- Report rows (server-side DataTable: page, search, sort on the server) ----------
-    // Summary cards and the grand total in <tfoot> are for the whole filtered report, not the search.
+    // Summary cards are for all records; the grand total in <tfoot> is for the shown rows (filter + search).
     const list = hm.dtServer("#reportTable", {
         url: GET_REPORT_URL,
         params: getAppliedFilter,
@@ -59,7 +59,7 @@
         paged: function (report) { return report.rows; },
         onData: function (report) {
             renderSummary(report.summary || {});
-            renderGrandTotal(report.grandTotal || {}, (report.rows || {}).allCount || 0);
+            renderGrandTotal(report.grandTotal || {}, (report.rows || {}).totalCount || 0);
         },
         beforeSend: function () {
             clearErrors();
@@ -80,28 +80,30 @@
         },
         columns: [
             { data: "patientCode", render: hm.dtText },
-            { data: "patientName", render: hm.dtText, className: "fw-bold" },
+            { data: "patientName", render: hm.dtText, className: "fw-bold", orderable: false },
             { data: "age", render: hm.dtText, className: "text-end" },
-            { data: "gender", render: hm.dtText },
-            { data: "registryCode", render: hm.dtText },
-            { data: "diagnosis", render: hm.dtText },
-            { data: "doctorDisplay", render: hm.dtText },
-            { data: "cabinNo", render: hm.dtText },
-            { data: "admitDate", render: hm.dtText },
-            { data: "releaseDate", render: hm.dtRender(function (v) { return e(v || "—"); }) },
+            { data: "gender", render: hm.dtText, orderable: false },
+            { data: "registryCode", render: hm.dtText, orderable: false },
+            { data: "diagnosis", render: hm.dtText, orderable: false },
+            { data: "doctorDisplay", render: hm.dtText, orderable: false },
+            { data: "cabinNo", render: hm.dtText, orderable: false },
+            { data: "admitDate", render: hm.dtText, orderable: false },
+            { data: "releaseDate", render: hm.dtRender(function (v) { return e(v || "—"); }), orderable: false },
             {
                 data: "statusText",
+                orderable: false,
                 render: hm.dtRender(function (v, r) {
                     const badgeClass = STATUS_BADGE[r.status] || "hm-badge-default";
                     return `<span class="hm-badge ${badgeClass}">${e(v)}</span>`;
                 })
             },
-            { data: "testCount", render: hm.dtText, className: "text-end" },
-            { data: "testTotal", render: hm.dtMoney, className: "text-end" },
-            { data: "totalBill", render: hm.dtMoney, className: "text-end" },
-            { data: "paidAmount", render: hm.dtMoney, className: "text-end hm-money-paid" },
+            { data: "testCount", render: hm.dtText, className: "text-end", orderable: false },
+            { data: "testTotal", render: hm.dtMoney, className: "text-end", orderable: false },
+            { data: "totalBill", render: hm.dtMoney, className: "text-end", orderable: false },
+            { data: "paidAmount", render: hm.dtMoney, className: "text-end hm-money-paid", orderable: false },
             {
                 data: "dueAmount",
+                orderable: false,
                 render: hm.dtMoney,
                 className: "text-end",
                 createdCell: function (td, v) { $(td).addClass(v > 0 ? "hm-money-due" : "hm-money-zero"); }

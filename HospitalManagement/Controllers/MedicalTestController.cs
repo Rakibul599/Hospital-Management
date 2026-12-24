@@ -43,7 +43,7 @@ namespace HospitalManagement.Controllers
 
         // ---------- JSON endpoints (default route: /MedicalTest/{action}) ----------
 
-        // GET /MedicalTest/GetAll?page=1&pageSize=10&search=&sortBy=testDate&sortDir=desc
+        // GET /MedicalTest/GetAll?page=1&pageSize=10&search=&sortBy=registryCode&sortDir=desc
         // One page of the list (server-side DataTable)
         [HttpGet]
         public async Task<IActionResult> GetAll([FromQuery] PageRequest request)

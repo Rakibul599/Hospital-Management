@@ -145,10 +145,12 @@ body {
 .hm-badge-deceased { background: #fbe0e0; color: #b42318; }
 .hm-badge-default  { background: #eef2f6; color: var(--hm-muted); }
 
-/* ---------- Money columns ---------- */
-.hm-money-paid { color: #1f7a45; font-weight: 700; }
-.hm-money-due  { color: #c0392b; font-weight: 700; }
-.hm-money-zero { color: var(--hm-text); font-weight: 700; }
+/* ---------- Money columns ----------
+   ".table td" is needed in tables: Bootstrap's ".table > :not(caption) > * > *"
+   sets each cell's color and would win over a single class. */
+.hm-money-paid, .table td.hm-money-paid { color: #1f7a45; font-weight: 700; }
+.hm-money-due,  .table td.hm-money-due  { color: #c0392b; font-weight: 700; }
+.hm-money-zero, .table td.hm-money-zero { color: var(--hm-text); font-weight: 700; }
 
 /* ---------- Scrollable wide table ---------- */
 .hm-table-scroll {

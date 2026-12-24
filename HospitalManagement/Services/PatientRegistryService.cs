@@ -268,11 +268,20 @@ namespace HospitalManagement.Services
             // DB checks
             if (await _patientRepository.ExistsAsync(patientId) == false)
                 throw new AppValidationException(nameof(dto.PatientId), "Selected patient does not exist.");
-            if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Admitted))
-                throw new AppValidationException(nameof(dto.PatientId), "This patient is already admitted.");
-            // One patient can have many registries: a released patient can be admitted again
-            if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Deceased))
-                throw new AppValidationException(nameof(dto.PatientId), "This patient is deceased.");
+            //if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Admitted))
+            //    throw new AppValidationException(nameof(dto.PatientId), "This patient is already admitted.");
+            //// One patient can have many registries: a released patient can be admitted again
+            //if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Deceased))
+            //    throw new AppValidationException(nameof(dto.PatientId), "This patient is deceased.");
+
+            if (await _registryRepository.PatientHasStatusAsync(patientId,new[] { (int)RegistryStatus.Admitted, (int)RegistryStatus.Deceased }))
+            {
+                throw new AppValidationException(
+                    nameof(dto.PatientId),
+                    "This patient cannot be admitted because they are already admitted or deceased.");
+            }
+
+
 
             if (await _doctorRepository.ExistsAsync(doctorId) == false)
                 throw new AppValidationException(nameof(dto.DoctorId), "Selected doctor does not exist.");

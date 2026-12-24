@@ -30,11 +30,11 @@
         columns: [
             { data: "testCode", render: hm.dtText },
             { data: "registryCode", render: hm.dtText },
-            { data: "patientName", render: hm.dtText },
-            { data: "testName", render: hm.dtText },
-            { data: "testDate", render: hm.dtText },
-            { data: "testAmount", render: hm.dtMoney, className: "text-end" },
-            { data: "resultRemarks", render: hm.dtText }
+            { data: "patientName", render: hm.dtText, orderable: false },
+            { data: "testName", render: hm.dtText, orderable: false },
+            { data: "testDate", render: hm.dtText, orderable: false },
+            { data: "testAmount", render: hm.dtMoney, className: "text-end", orderable: false },
+            { data: "resultRemarks", render: hm.dtText, orderable: false }
         ],
         createdRow: function (tr, t) {
             if (t.id === highlightId) $(tr).addClass("hm-row-new");

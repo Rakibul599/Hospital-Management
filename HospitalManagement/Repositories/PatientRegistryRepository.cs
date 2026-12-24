@@ -21,7 +21,7 @@ namespace HospitalManagement.Repositories
         /// <summary>True if the registry exists and has this status (validation only).</summary>
         Task<bool> HasStatusAsync(long id, int status);
         Task InsertAsync(PatientRegistry registry);
-        Task<bool> PatientHasStatusAsync(long patientId, int status);
+        Task<bool> PatientHasStatusAsync(long patientId, params int[] status);
         Task<bool> CabinHasStatusAsync(string cabinNo, int status);
         Task<bool> ReleaseAsync(long id, DateTime releaseDate, int newStatus, decimal payment, DateTime paymentDate,
             DateTime? dateOfDeath, string? reasonOfDeath, int expectedStatus, bool releaseRegistry);
@@ -261,11 +261,17 @@ namespace HospitalManagement.Repositories
             await tx.CommitAsync();
         }
 
-        public async Task<bool> PatientHasStatusAsync(long patientId, int status)
+        public async Task<bool> PatientHasStatusAsync(long patientId, params int[] status)
         {
+            //const string sql = @"
+            //    SELECT TOP 1 1 AS Found
+            //    FROM   dbo.PatientRegistry WHERE PatientId = :PatientId AND Status = :Status;";
+
             const string sql = @"
-                SELECT TOP 1 1 AS Found
-                FROM   dbo.PatientRegistry WHERE PatientId = :PatientId AND Status = :Status;";
+                SELECT TOP 1 Status
+                FROM   dbo.PatientRegistry
+                WHERE  PatientId = :PatientId
+                AND  Status IN (:Status);";
 
             IQuery query = _session.CreateSQLQuery(sql)
                 .SetParameter("PatientId", patientId, NHibernateUtil.Int64)
