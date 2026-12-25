@@ -91,7 +91,7 @@ namespace HospitalManagement.Repositories
                             ISNULL(tx.PaidAmount, 0) AS PaidAmount,
                             ISNULL(t.TestCount, 0)   AS TestCount,
                             ISNULL(t.TestTotal, 0)   AS TestTotal,
-                            DATEDIFF(DAY, r.AdmitDate, ISNULL(rs.ReleaseDate, :Now)) AS DayDiff
+                            DATEDIFF(DAY, r.AdmitDate, ISNULL(rs.ReleaseDate, :Now)) + 1 AS DayDiff   -- admit and end day both counted
                     FROM    dbo.PatientRegistry r
                             INNER JOIN dbo.Patient p ON p.Id = r.PatientId
                             INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId
@@ -179,41 +179,11 @@ namespace HospitalManagement.Repositories
             if (string.IsNullOrEmpty(like) == false)
                 searchCondition = "('P' + CAST(PatientSerialId AS VARCHAR(20)) LIKE :Search OR PatientName LIKE :Search OR 'H' + CAST(RegistrySerialId AS VARCHAR(20)) LIKE :Search OR Diagnosis LIKE :Search OR DoctorName LIKE :Search OR DoctorSpecialization LIKE :Search OR CabinNo LIKE :Search)";
 
-            // 1) Grand total of the shown rows (filter + search), 2) summary cards of all records (one row each).
-            // Each row is marked M = 1 when it matches the search; the totals add only those rows,
-            // AllRecords counts every row of the filter (for "filtered from N records").
-            Task<TotalsRow> TotalsAsync(string totalsCte, string totalsWhere, string? matchCondition,
-                DateTime? totalsFrom, DateTime? totalsTo, int? totalsStatus)
-            {
-                var totalsSql = $@"
-                {totalsCte}
-                SELECT  COUNT(*)                                                                        AS AllRecords,
-                        ISNULL(SUM(m.M), 0)                                                             AS Records,
-                        COUNT(DISTINCT CASE WHEN m.M = 1 THEN PatientId END)                            AS TotalPatients,
-                        ISNULL(SUM(CASE WHEN m.M = 1 AND Status = :AdmittedStatus THEN 1 ELSE 0 END), 0) AS CurrentlyAdmitted,
-                        ISNULL(SUM(CASE WHEN m.M = 1 AND Status = :DeceasedStatus THEN 1 ELSE 0 END), 0) AS Deceased,
-                        ISNULL(SUM(m.M * TestCount), 0)                                                 AS Tests,
-                        ISNULL(SUM(m.M * TestTotal), 0)                                                 AS TestTotal,
-                        ISNULL(SUM(m.M * TotalBill), 0)                                                 AS TotalBill,
-                        ISNULL(SUM(m.M * PaidAmount), 0)                                                AS Paid,
-                        ISNULL(SUM(m.M * DueAmount), 0)                                                 AS Due
-                FROM    Report
-                        CROSS APPLY (SELECT CASE WHEN {matchCondition ?? "1 = 1"} THEN 1 ELSE 0 END AS M) m
-                {totalsWhere};";
-
-                IQuery totalsQuery = SetFilter(_session.CreateSQLQuery(totalsSql), totalsFrom, totalsTo, totalsStatus, now, admittedStatus)
-                    .SetParameter("AdmittedStatus", admittedStatus, NHibernateUtil.Int32)
-                    .SetParameter("DeceasedStatus", deceasedStatus, NHibernateUtil.Int32)
-                    .SetResultTransformer(Transformers.AliasToBean<TotalsRow>());
-
-                if (matchCondition is not null)
-                    totalsQuery.SetParameter("Search", like, NHibernateUtil.String);
-
-                return totalsQuery.UniqueResultAsync<TotalsRow>();
-            }
-            
-            var t = await TotalsAsync(cte, paymentWhere, searchCondition, fromDate, toDate, status);
-            var all = await TotalsAsync(BuildReportCte(null, null, null), string.Empty, null, null, null, null);
+            // 1) Grand total of the shown rows (filter + search), 2) summary cards of all records
+            var t = await GetTotalsAsync(cte, paymentWhere, searchCondition, like,
+                fromDate, toDate, status, now, admittedStatus, deceasedStatus);
+            var all = await GetTotalsAsync(BuildReportCte(null, null, null), string.Empty, null, null,
+                null, null, null, now, admittedStatus, deceasedStatus);
 
             // 3) The rows of the page + TotalCount in a single query
             if (searchCondition is not null)
@@ -234,20 +204,17 @@ namespace HospitalManagement.Repositories
                 {SqlPaging.OrderBy(page, SortColumns, "RegistryId")}
                 OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;";
 
-            Task<IList<ReportRow>> RunAsync(long skip, int take)
+            var rows = await ListReportRowsAsync(rowsSql, like, fromDate, toDate, status, now, admittedStatus,
+                SqlPaging.Skip(pageNo, pageSize), pageSize);
+
+            // A page past the end (e.g. "go to last page") becomes the last page
+            if (rows.Count == 0 && pageNo > 1)
             {
-                IQuery rowsQuery = SetFilter(_session.CreateSQLQuery(rowsSql), fromDate, toDate, status, now, admittedStatus)
-                    .SetParameter("Skip", skip, NHibernateUtil.Int64)
-                    .SetParameter("Take", take, NHibernateUtil.Int32)
-                    .SetResultTransformer(Transformers.AliasToBean<ReportRow>());
-
-                if (string.IsNullOrEmpty(like) == false)
-                    rowsQuery.SetParameter("Search", like, NHibernateUtil.String);
-
-                return rowsQuery.ListAsync<ReportRow>();
+                pageNo = SqlPaging.ClampPage(pageNo, pageSize, t.Records);
+                if (t.Records > 0)
+                    rows = await ListReportRowsAsync(rowsSql, like, fromDate, toDate, status, now, admittedStatus,
+                        SqlPaging.Skip(pageNo, pageSize), pageSize);
             }
-
-            (var rows, pageNo) = await SqlPaging.ListPageAsync(pageNo, pageSize, RunAsync, r => r.TotalCount);
 
             return new PatientReportDto
             {
@@ -278,6 +245,60 @@ namespace HospitalManagement.Repositories
                     Due = t.Due
                 }
             };
+        }
+
+        /// <summary>
+        /// One totals row over the report CTE: the grand total (with filter + search) or the
+        /// summary cards (no filter). Each row is marked M = 1 when it matches the search;
+        /// the totals add only those rows, AllRecords counts every row of the filter.
+        /// </summary>
+        private async Task<TotalsRow> GetTotalsAsync(string cte, string where, string? searchCondition, string? like,
+            DateTime? fromDate, DateTime? toDate, int? status, DateTime now, int admittedStatus, int deceasedStatus)
+        {
+            var match = "1 = 1";
+            if (searchCondition is not null)
+                match = searchCondition;
+
+            var sql = $@"
+                {cte}
+                SELECT  COUNT(*)                                                                        AS AllRecords,
+                        ISNULL(SUM(m.M), 0)                                                             AS Records,
+                        COUNT(DISTINCT CASE WHEN m.M = 1 THEN PatientId END)                            AS TotalPatients,
+                        ISNULL(SUM(CASE WHEN m.M = 1 AND Status = :AdmittedStatus THEN 1 ELSE 0 END), 0) AS CurrentlyAdmitted,
+                        ISNULL(SUM(CASE WHEN m.M = 1 AND Status = :DeceasedStatus THEN 1 ELSE 0 END), 0) AS Deceased,
+                        ISNULL(SUM(m.M * TestCount), 0)                                                 AS Tests,
+                        ISNULL(SUM(m.M * TestTotal), 0)                                                 AS TestTotal,
+                        ISNULL(SUM(m.M * TotalBill), 0)                                                 AS TotalBill,
+                        ISNULL(SUM(m.M * PaidAmount), 0)                                                AS Paid,
+                        ISNULL(SUM(m.M * DueAmount), 0)                                                 AS Due
+                FROM    Report
+                        CROSS APPLY (SELECT CASE WHEN {match} THEN 1 ELSE 0 END AS M) m
+                {where};";
+
+            IQuery query = SetFilter(_session.CreateSQLQuery(sql), fromDate, toDate, status, now, admittedStatus)
+                .SetParameter("AdmittedStatus", admittedStatus, NHibernateUtil.Int32)
+                .SetParameter("DeceasedStatus", deceasedStatus, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<TotalsRow>());
+
+            if (searchCondition is not null)
+                query.SetParameter("Search", like, NHibernateUtil.String);
+
+            return await query.UniqueResultAsync<TotalsRow>();
+        }
+
+        /// <summary>One page of report rows (OFFSET :Skip / FETCH :Take), with the search when given.</summary>
+        private async Task<IList<ReportRow>> ListReportRowsAsync(string sql, string? like,
+            DateTime? fromDate, DateTime? toDate, int? status, DateTime now, int admittedStatus, long skip, int take)
+        {
+            IQuery query = SetFilter(_session.CreateSQLQuery(sql), fromDate, toDate, status, now, admittedStatus)
+                .SetParameter("Skip", skip, NHibernateUtil.Int64)
+                .SetParameter("Take", take, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<ReportRow>());
+
+            if (string.IsNullOrEmpty(like) == false)
+                query.SetParameter("Search", like, NHibernateUtil.String);
+
+            return await query.ListAsync<ReportRow>();
         }
 
         // Report filter parameters (only bind parameters present in the SQL)
@@ -350,7 +371,7 @@ namespace HospitalManagement.Repositories
                             WHERE   RegistryId = :RegistryId
                             GROUP BY RegistryId
                         ) t ON t.RegistryId = r.Id
-                        CROSS APPLY (SELECT DATEDIFF(DAY, r.AdmitDate, ISNULL(r.ReleaseDate, :Now)) AS DayDiff) dd
+                        CROSS APPLY (SELECT DATEDIFF(DAY, r.AdmitDate, ISNULL(r.ReleaseDate, :Now)) + 1 AS DayDiff) dd   -- admit and end day both counted
                         CROSS APPLY (SELECT CASE WHEN dd.DayDiff < 1 THEN 1 ELSE dd.DayDiff END AS Days) dy
                         CROSS APPLY (SELECT r.CabinFeePerDay * dy.Days AS CabinTotal) ct
                         CROSS APPLY (SELECT ct.CabinTotal + r.DoctorFee + r.OtherCharges + ISNULL(t.TestTotal, 0) AS TotalBill) tb

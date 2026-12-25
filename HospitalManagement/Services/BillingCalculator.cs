@@ -8,9 +8,12 @@ namespace HospitalManagement.Services
     /// </summary>
     public static class BillingCalculator
     {
-        /// <summary>Days stayed: admit date to end date (release date, or now), at least 1.</summary>
+        /// <summary>
+        /// Days stayed: every calendar day from the admit date to the end date (release date,
+        /// or now), both included, at least 1. 23 Dec to 25 Dec = 3 days; same day = 1 day.
+        /// </summary>
         public static int CalculateDays(DateTime admitDate, DateTime endDate) =>
-            Math.Max(1, (endDate.Date - admitDate.Date).Days);
+            Math.Max(1, (endDate.Date - admitDate.Date).Days + 1);
 
         /// <summary>Cabin fee x days + doctor fee + other charges + medical tests.</summary>
         public static decimal CalculateTotal(decimal cabinFeePerDay, int days, decimal doctorFee,

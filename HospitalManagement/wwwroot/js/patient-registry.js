@@ -278,7 +278,9 @@
             if (partial && $("#isDeceased").is(":checked")) ok = false;
         }
 
-        $btnRelease.prop("disabled", !ok).text(partial ? "Record Payment" : "Release");
+        let buttonText = "Release";
+        if (partial) buttonText = "Record Payment";
+        $btnRelease.prop("disabled", !ok).text(buttonText);
     }
 
     // Date of death: between the admit date and the release date (BR-12)
@@ -340,7 +342,9 @@
 
         // Default: now, or the admit day when the admission is still in the future
         const now = nowForInput();
-        $releaseDate.val(now < `${r.admitDateValue}T00:00` ? `${r.admitDateValue}T00:00` : now);
+        let defaultRelease = now;
+        if (now < `${r.admitDateValue}T00:00`) defaultRelease = `${r.admitDateValue}T00:00`;
+        $releaseDate.val(defaultRelease);
         toggleDeathSection(false);
         $btnRelease.prop("disabled", true);
 

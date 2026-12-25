@@ -96,20 +96,22 @@ namespace HospitalManagement.Repositories
                 {SqlPaging.OrderBy(request, SortColumns, "r.Id")}
                 OFFSET :Skip ROWS FETCH NEXT :Take ROWS ONLY;";
 
-            Task<IList<PatientRegistryPagedRow>> RunAsync(long skip, int take)
+
+            var rows = await ListPageRowsAsync(sql, like, SqlPaging.Skip(page, pageSize), pageSize);
+
+            // A page past the end (e.g. "go to last page") becomes the last page
+            if (rows.Count == 0 && page > 1)
             {
-                IQuery query = _session.CreateSQLQuery(sql)
-                    .SetParameter("Skip", skip, NHibernateUtil.Int64)
-                    .SetParameter("Take", take, NHibernateUtil.Int32)
-                    .SetResultTransformer(Transformers.AliasToBean<PatientRegistryPagedRow>());
+                var first = await ListPageRowsAsync(sql, like, 0, 1);
+                var matching = 0;
+                if (first.Count > 0)
+                    matching = first[0].TotalCount;
 
-                if (string.IsNullOrEmpty(like) == false)
-                    query.SetParameter("Search", like, NHibernateUtil.String);
-
-                return query.ListAsync<PatientRegistryPagedRow>();
+                page = SqlPaging.ClampPage(page, pageSize, matching);
+                if (matching > 0)
+                    rows = await ListPageRowsAsync(sql, like, SqlPaging.Skip(page, pageSize), pageSize);
             }
 
-            (var rows, page) = await SqlPaging.ListPageAsync(page, pageSize, RunAsync, r => r.TotalCount);
             var total = 0;
             var allCount = 0;
 
@@ -129,6 +131,20 @@ namespace HospitalManagement.Repositories
                 TotalCount = total,
                 AllCount = allCount
             };
+        }
+
+        /// <summary>One page of the list query (OFFSET :Skip / FETCH :Take), with the search when given.</summary>
+        private async Task<IList<PatientRegistryPagedRow>> ListPageRowsAsync(string sql, string? like, long skip, int take)
+        {
+            IQuery query = _session.CreateSQLQuery(sql)
+                .SetParameter("Skip", skip, NHibernateUtil.Int64)
+                .SetParameter("Take", take, NHibernateUtil.Int32)
+                .SetResultTransformer(Transformers.AliasToBean<PatientRegistryPagedRow>());
+
+            if (string.IsNullOrEmpty(like) == false)
+                query.SetParameter("Search", like, NHibernateUtil.String);
+
+            return await query.ListAsync<PatientRegistryPagedRow>();
         }
 
         /// <summary>
@@ -261,21 +277,16 @@ namespace HospitalManagement.Repositories
             await tx.CommitAsync();
         }
 
+        /// <summary>True if the patient has a registry in any of the given statuses.</summary>
         public async Task<bool> PatientHasStatusAsync(long patientId, params int[] status)
         {
-            //const string sql = @"
-            //    SELECT TOP 1 1 AS Found
-            //    FROM   dbo.PatientRegistry WHERE PatientId = :PatientId AND Status = :Status;";
-
             const string sql = @"
-                SELECT TOP 1 Status
-                FROM   dbo.PatientRegistry
-                WHERE  PatientId = :PatientId
-                AND  Status IN (:Status);";
+                SELECT TOP 1 1 AS Found
+                FROM   dbo.PatientRegistry WHERE PatientId = :PatientId AND Status IN (:Status);";
 
             IQuery query = _session.CreateSQLQuery(sql)
                 .SetParameter("PatientId", patientId, NHibernateUtil.Int64)
-                .SetParameter("Status", status, NHibernateUtil.Int32)
+                .SetParameterList("Status", status, NHibernateUtil.Int32)
                 .SetResultTransformer(Transformers.AliasToBean<ExistsRow>());
 
             var row = await query.UniqueResultAsync<ExistsRow?>();

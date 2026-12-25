@@ -114,7 +114,9 @@ namespace HospitalManagement.Services
             }
 
             // Release payment is dated on the release date; a partial payment on the day it is paid
-            var paymentDate = isFullPayment ? releaseDate : DateTime.Now;
+            var paymentDate = DateTime.Now;
+            if (isFullPayment)
+                paymentDate = releaseDate;
 
             var newStatus = dto.IsDeceased ? RegistryStatus.Deceased : RegistryStatus.Released;
             var ok = await _registryRepository.ReleaseAsync(
@@ -264,24 +266,17 @@ namespace HospitalManagement.Services
             //  at least the doctor fee is paid at registry
             if (paidAmount < doctorFee)
                 throw new AppValidationException(nameof(dto.PaidAmount), $"Paid amount must be at least the doctor fee (৳ {doctorFee:N2}).");
+            //  not more than the bill at admission (1 day cabin + doctor fee + other charges, no tests yet)
+            var admissionBill = BillingCalculator.CalculateTotal(cabinFee, 1, doctorFee, otherCharges, 0);
+            if (paidAmount > admissionBill)
+                throw new AppValidationException(nameof(dto.PaidAmount), $"Paid amount cannot be more than the bill ৳ {admissionBill:N2}.");
 
             // DB checks
             if (await _patientRepository.ExistsAsync(patientId) == false)
                 throw new AppValidationException(nameof(dto.PatientId), "Selected patient does not exist.");
-            //if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Admitted))
-            //    throw new AppValidationException(nameof(dto.PatientId), "This patient is already admitted.");
-            //// One patient can have many registries: a released patient can be admitted again
-            //if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Deceased))
-            //    throw new AppValidationException(nameof(dto.PatientId), "This patient is deceased.");
-
-            if (await _registryRepository.PatientHasStatusAsync(patientId,new[] { (int)RegistryStatus.Admitted, (int)RegistryStatus.Deceased }))
-            {
-                throw new AppValidationException(
-                    nameof(dto.PatientId),
-                    "This patient cannot be admitted because they are already admitted or deceased.");
-            }
-
-
+            // One patient can have many registries: only an admitted or deceased patient is blocked
+            if (await _registryRepository.PatientHasStatusAsync(patientId, (int)RegistryStatus.Admitted, (int)RegistryStatus.Deceased))
+                throw new AppValidationException(nameof(dto.PatientId), "This patient is already admitted or deceased.");
 
             if (await _doctorRepository.ExistsAsync(doctorId) == false)
                 throw new AppValidationException(nameof(dto.DoctorId), "Selected doctor does not exist.");
