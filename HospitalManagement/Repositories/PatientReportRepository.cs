@@ -83,19 +83,18 @@ namespace HospitalManagement.Repositories
                             d.Specialization AS DoctorSpecialization,
                             r.CabinNo,
                             r.AdmitDate,
-                            rs.ReleaseDate,
-                            rs.Status,
+                            {releaseExpr} as ReleaseDate,
+                            {statusExpr} as Status,
                             r.CabinFeePerDay,
                             r.DoctorFee,
                             r.OtherCharges,
                             ISNULL(tx.PaidAmount, 0) AS PaidAmount,
                             ISNULL(t.TestCount, 0)   AS TestCount,
                             ISNULL(t.TestTotal, 0)   AS TestTotal,
-                            DATEDIFF(DAY, r.AdmitDate, ISNULL(rs.ReleaseDate, :Now)) + 1 AS DayDiff   -- admit and end day both counted
+                            DATEDIFF(DAY, r.AdmitDate, ISNULL({releaseExpr}, :Now)) + 1 AS DayDiff   -- admit and end day both counted
                     FROM    dbo.PatientRegistry r
                             INNER JOIN dbo.Patient p ON p.Id = r.PatientId
                             INNER JOIN dbo.Doctors d ON d.Id = r.DoctorId
-                            CROSS APPLY (SELECT {releaseExpr} AS ReleaseDate, {statusExpr} AS Status) rs
                             LEFT JOIN (
                                 SELECT  RegistryId, SUM(Amount) AS PaidAmount
                                 FROM    dbo.Transactions

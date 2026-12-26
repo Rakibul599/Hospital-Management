@@ -49,6 +49,7 @@ namespace HospitalManagement.Repositories
                 ORDER BY CASE WHEN GroupKey = :OtherGroup THEN 1 ELSE 0 END,
                          MIN(SortOrder) OVER (PARTITION BY GroupKey),
                          GroupKey,
+
                          SortOrder,
                          TestName;";
 

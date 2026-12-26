@@ -75,13 +75,7 @@ namespace HospitalManagement.Services
             return BuildBill(registry, release);
         }
 
-        /// <summary>
-        /// Release card payment (BR-13). With a due the payment is more than 0 and at most the due:
-        /// - exactly the due: the patient is released (due becomes 0)
-        /// - less than the due: partial payment, recorded now; the patient stays Admitted
-        /// With no due there is no payment and the patient is released.
-        /// Deceased (BR-11): the full due is required. Returns true when released.
-        /// </summary>
+
         public async Task<bool> ReleaseAsync(long id, PatientRegistryReleaseDto dto)
         {
             var registry = await GetAdmittedBillInfoAsync(id);

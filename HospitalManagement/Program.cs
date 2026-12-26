@@ -7,12 +7,7 @@ using NHibernate;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-builder.Services.AddControllersWithViews()
-    .ConfigureApiBehaviorOptions(options =>
-    {
-        // All validation is done in the service layer and returned via GlobalExceptionHandlerMiddleware
-        options.SuppressModelStateInvalidFilter = true;
-    });
+builder.Services.AddControllersWithViews();
 
 // Database: NHibernate. One session factory for the app, one session per request
 // (repositories run raw SQL through IQuery + SetResultTransformer)
